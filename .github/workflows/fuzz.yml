@@ -1,0 +1,66 @@
+name: Fuzz
+
+# Long campaigns against develop, and short ones on PRs that touch a UI.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "internal/tui/**"
+      - "internal/mcpserver/ui/**"
+      - "internal/mcpserver/ui.go"
+      - "test/fuzz/**"
+      - "scripts/bombadil.sh"
+      - ".github/workflows/fuzz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.ui }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        ui: [tui, web]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Schedules run on the default branch; the code worth fuzzing is develop.
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build
+        run: go build -tags "grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_javascript,grammar_subset_python,grammar_subset_swift" -o "$RUNNER_TEMP/droids-mem" ./cmd/droids-mem
+
+      - name: Fuzz
+        env:
+          UI: ${{ matrix.ui }}
+          BUDGET: ${{ github.event_name == 'pull_request' && '180' || '1800' }}
+        run: |
+          scripts/bombadil.sh "$RUNNER_TEMP/bombadil"
+          BOMBADIL="$RUNNER_TEMP/bombadil" test/fuzz/run.sh "$UI" "$RUNNER_TEMP/droids-mem" "$BUDGET" "$RUNNER_TEMP/fuzz"
+
+      - name: Upload trace
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fuzz-${{ matrix.ui }}
+          path: ${{ runner.temp }}/fuzz
+          retention-days: 14
