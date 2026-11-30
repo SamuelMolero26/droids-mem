@@ -80,6 +80,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `save --scope` help, `droids-mem schema` and the invalid-scope suggestion
   still said `shared`, so agents skipped `scope` expecting to share and the
   memory never reached the share pool. Runtime behavior is unchanged (#210).
+- **The TUI no longer crashes in terminals under 9 rows**, and no longer
+  scrambles when a title holds flag or joined emoji, or wraps rows with wide
+  (CJK) characters.
+- **The TUI delete prompt always shows `[y/N]`.** A long title pushed it off
+  screen while `y` still deleted.
 - **Failed session-summary flushes no longer delete staged recovery state.**
   Staging validates and scrubs before replacing an earlier checkpoint; legacy
   over-cap shared rows remain importable and are surfaced by `doctor`.
