@@ -72,6 +72,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   loads, forcing full rebuilds that produced an identical graph. The mapper
   walk follows the same scope. A nested `go.mod` is still in scope when the
   root has no `go.mod` or uses a `go.work`.
+- **The graph viewer shows "Page not found" for a malformed or unknown URL
+  hash** instead of failing silently or staying on "Loading…".
 - **MCP tools validate arguments against their input schema.** Unknown keys
   (e.g. `dryRun` for `dry_run`, which used to save for real), missing required
   fields and out-of-range values are tool errors naming the field.

@@ -151,11 +151,13 @@ DM.route = async function () {
   var h = location.hash.replace(/^#\/?/, '');
   var i = h.indexOf('/');
   var name = (i < 0 ? h : h.slice(0, i)) || 'map';
-  var arg = i < 0 ? '' : decodeURIComponent(h.slice(i + 1));
+  var arg = '';
+  var view = Object.hasOwn(DM.views, name) ? DM.views[name] : null;
+  // A hand-edited hash can hold a malformed escape such as "%".
+  try { arg = i < 0 ? '' : decodeURIComponent(h.slice(i + 1)); } catch (e) { view = null; }
   var t = ++DM.seq;
   var main = document.getElementById('view');
   document.getElementById('badges').textContent = '';
-  var view = DM.views[name];
   if (!view) return DM.note(main, 'Page not found.');
   var sf = name === 'sym' || name === 'flow';
   // An empty #/sym/ or #/flow/ resolves to the last symbol in the trail.
