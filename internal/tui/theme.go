@@ -96,7 +96,9 @@ var (
 // chromeRow lays out a full-width header/search/footer row. No background — the
 // terminal ground shows through, so there are no painted bands.
 func chromeRow(width int) lipgloss.Style {
-	return lipgloss.NewStyle().Width(width)
+	// One line, cut at the edge: a wrapped row makes the frame taller than the
+	// terminal, which pushes the header off the top.
+	return lipgloss.NewStyle().Inline(true).MaxWidth(width)
 }
 
 // hrule is the faint horizontal divider between chrome rows.
