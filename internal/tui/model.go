@@ -212,7 +212,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
 		m.ready = true
-		return m, nil
+		// layout replaces the detail viewport, so its content is rendered again
+		// at the new width. The clear removes what a frame drawn at the old
+		// width left behind when the narrower terminal wrapped it.
+		m.detailGen++
+		return m, tea.Batch(tea.ClearScreen, m.detailCmd(m.detailGen, m.loadedDetailID))
 
 	case updateMsg:
 		m.newVersion = msg.latest
