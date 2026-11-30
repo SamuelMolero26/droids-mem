@@ -13,6 +13,7 @@ mode=$1 bin=$2 budget=$3 out=$4
 here=$(cd "$(dirname "$0")" && pwd)
 bin=$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")
 mkdir -p "$out" && out=$(cd "$out" && pwd)
+rm -f "${out:?}/$mode".{log,trace,stderr} "${out:?}/report-$mode".{html,md}
 work=$(cd "$(mktemp -d)" && pwd -P)
 port=$((20000 + RANDOM % 20000))
 gobin=$(dirname "$(command -v go || echo /usr/bin/go)")
@@ -39,6 +40,8 @@ box() {
 }
 fail() {
 	echo "FAIL $mode: $1 (log and trace in $out)" >&2
+	# The report must never hide the failure it describes.
+	FUZZ_URL=${url:-} python3 -I "$here/report.py" "$mode" "$out" "$1" && cat "$out/report-$mode.md" || echo "report failed" >&2
 	exit 1
 }
 
