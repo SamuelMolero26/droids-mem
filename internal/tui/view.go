@@ -47,7 +47,7 @@ func (m Model) searchView() string {
 		pill = sharedChip.Render("scope:"+m.query.scope+" ×") + " " + pill
 	}
 	pill += " " + hintStyle.Render("⇥ cycle")
-	left := m.search.View()
+	left := displayText(m.search.View())
 	gap := max(1, m.width-lipgloss.Width(left)-lipgloss.Width(pill))
 	return chromeRow(m.width).Render(left + strings.Repeat(" ", gap) + pill)
 }
@@ -121,7 +121,7 @@ func (m Model) shareDialog() string {
 	b.WriteString("\n\n")
 	b.WriteString(shareWarn.Render("⚠ Shared copies enter the git-tracked pool and can't be fully\n  retracted — anyone who pulled keeps their copy."))
 	b.WriteString("\n\n")
-	b.WriteString(metaStyle.Render("Memory repo:") + " " + m.repoInput.View())
+	b.WriteString(metaStyle.Render("Memory repo:") + " " + displayText(m.repoInput.View()))
 	b.WriteString("\n\n")
 	b.WriteString(footerKey.Render("esc") + footerStyle.Render(" cancel") + "   " + shareBtn.Render(fmt.Sprintf("↵ Push %d", n)))
 	return shareBox.Render(b.String())
