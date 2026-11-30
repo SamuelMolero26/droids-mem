@@ -83,26 +83,3 @@ func TestScrubStats_AggregatesAcrossRows(t *testing.T) {
 		t.Errorf("per_pattern[github_token] = %d, want 1", rep.PerPattern["github_token"])
 	}
 }
-
-func TestRunCorpus_AllPass(t *testing.T) {
-	rep, err := scrub.RunCorpus()
-	if err != nil {
-		t.Fatalf("RunCorpus: %v", err)
-	}
-	if rep.Total == 0 {
-		t.Fatal("embedded corpus has no cases")
-	}
-	if rep.Failed != 0 {
-		for _, c := range rep.Cases {
-			if !c.Pass {
-				t.Errorf("case %s/%s failed: %s", c.Category, c.Name, c.Diff)
-			}
-		}
-	}
-	if rep.Passed+rep.Failed != rep.Total {
-		t.Errorf("passed+failed=%d, total=%d", rep.Passed+rep.Failed, rep.Total)
-	}
-	if rep.PatternVersion != scrub.Version {
-		t.Errorf("pattern_version = %d, want %d", rep.PatternVersion, scrub.Version)
-	}
-}

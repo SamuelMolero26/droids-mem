@@ -44,7 +44,7 @@ body {{ max-width: 1400px; margin: 24px auto; padding: 0 16px; background: #0e0e
 h1, h2 {{ line-height: 1.2 }} h2 {{ margin-top: 40px; border-bottom: 1px solid #3a3e49; padding-bottom: 6px }}
 code, pre {{ font: 13px/1.45 Menlo, Consolas, "DejaVu Sans Mono", monospace }}
 pre {{ overflow-x: auto; padding: 12px; background: #17171c; border: 1px solid #3a3e49 }}
-figure {{ margin: 20px 0 }} figcaption {{ margin-bottom: 8px }} .warn {{ color: #e0b070 }}
+figure {{ margin: 20px 0 }} figcaption {{ margin-bottom: 8px }}
 img {{ max-width: 100%; border: 1px solid #3a3e49 }}
 .screen {{ overflow-x: auto; padding: 8px; border: 1px solid #3a3e49; font: 13px/17px Menlo, Consolas, "DejaVu Sans Mono", monospace }}
 .screen div {{ white-space: pre; height: 17px }}
@@ -179,19 +179,6 @@ def live_screenshot(url, states):
             os.close(recv)
 
 
-def stale(data, states):
-    """True when a JPEG is not the size of the window it should show."""
-    views = [a["SetViewport"] for s in states if isinstance(a := s["metadata"].get("action"), dict) and "SetViewport" in a]
-    if not views or data[:2] != b"\xff\xd8":
-        return False
-    i = 2
-    while not 0xC0 <= data[i + 1] <= 0xC3:
-        i += 2 + int.from_bytes(data[i + 2 : i + 4], "big")
-    height, width = (int.from_bytes(data[i + n : i + n + 2], "big") for n in (5, 7))
-    scale = min(1, 1024 / views[-1]["width"])  # Bombadil shrinks to 1024 wide
-    return abs(views[-1]["width"] * scale - width) > 2 or abs(views[-1]["height"] * scale - height) > 2
-
-
 class Report:
     """The same content as an HTML page and as Markdown."""
 
@@ -216,9 +203,8 @@ class Report:
         for suffix, parts in ((".html", self.html), (".md", self.md)):
             path.with_name(path.name + suffix).write_text(redact("\n".join(parts)), encoding="utf-8")
 
-    def figure(self, caption, body, warning=""):
-        warn = f'<div class="warn">{html.escape(warning)}</div>' if warning else ""
-        self.html.append(f"<figure><figcaption>{html.escape(caption)}{warn}</figcaption>{body}</figure>")
+    def figure(self, caption, body):
+        self.html.append(f"<figure><figcaption>{html.escape(caption)}</figcaption>{body}</figure>")
 
 
 def image(data, kind):
@@ -262,15 +248,14 @@ def add_trace(report, mode, trace_file):
         report.md.append("~~~~~~text\n" + tui_screen(trace_file, bad).rstrip() + "\n~~~~~~\n")
     for i in sorted({max(0, bad - o) for o in OFFSETS}, reverse=True):
         when = ("The violation" if violations else "Last state") if i == bad else f"{bad - i} actions earlier"
-        caption, warning = f"{when}: state {i}, after {action(states[i])}", ""
+        caption = f"{when}: state {i}, after {action(states[i])}"
         if mode == "tui":
             body = screen_html(tui_screen(trace_file, i, "--color"))
         else:
             data = web_screenshot(trace_file, i)
             body = image(data, "jpeg") if data else "<p>No screenshot.</p>"
-            if stale(data, states[: i + 1]):
-                warning = "This screenshot predates the last resize."
-        report.figure(caption, body, warning)
+            caption += " (may predate the last resize)"
+        report.figure(caption, body)
     report.md.append(f"Pictures are in `report-{mode}.html`.\n")
 
     report.heading("Last actions")

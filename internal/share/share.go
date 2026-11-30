@@ -27,7 +27,7 @@ const sharedFile = "shared.jsonl"
 
 // Store is the narrow store surface the transport needs: export the local
 // shared pool out, import a pulled pool in. *store.Store satisfies it in
-// production; the TUI's memStore (a superset) satisfies it too.
+// production; tests inject a fake.
 type Store interface {
 	ExportShared(context.Context, io.Writer) error
 	ImportShared(context.Context, io.Reader) (store.ImportResult, error)

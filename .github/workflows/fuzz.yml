@@ -47,7 +47,7 @@ jobs:
           cache: false
 
       - name: Build
-        run: go build -tags "grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_javascript,grammar_subset_python,grammar_subset_swift" -o "$RUNNER_TEMP/droids-mem" ./cmd/droids-mem
+        run: make build VERSION=dev # dev keeps the update banner off
 
       - name: Fuzz
         env:
@@ -55,7 +55,7 @@ jobs:
           BUDGET: ${{ github.event_name == 'pull_request' && '180' || '1800' }}
         run: |
           scripts/bombadil.sh "$RUNNER_TEMP/bombadil"
-          BOMBADIL="$RUNNER_TEMP/bombadil" test/fuzz/run.sh "$UI" "$RUNNER_TEMP/droids-mem" "$BUDGET" "$RUNNER_TEMP/fuzz"
+          BOMBADIL="$RUNNER_TEMP/bombadil" test/fuzz/run.sh "$UI" .build/droids-mem "$BUDGET" "$RUNNER_TEMP/fuzz"
 
       - name: Upload report
         id: report

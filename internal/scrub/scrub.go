@@ -1,6 +1,7 @@
 package scrub
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -193,15 +194,7 @@ func isASCII(s string) bool {
 // needlePresent returns true when at least one needle appears in text. An
 // empty needle list means "no prefilter" — fall through to the regex.
 func needlePresent(text string, needles []string) bool {
-	if len(needles) == 0 {
-		return true
-	}
-	for _, n := range needles {
-		if strings.Contains(text, n) {
-			return true
-		}
-	}
-	return false
+	return len(needles) == 0 || slices.ContainsFunc(needles, func(n string) bool { return strings.Contains(text, n) })
 }
 
 // resolveOverlaps picks a maximal non-overlapping set under the rule
