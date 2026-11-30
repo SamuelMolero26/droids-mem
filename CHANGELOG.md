@@ -59,6 +59,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tuning.jsonl` in the state dir is left untouched.
 
 ### Fixed
+- **Long TUI header, search and footer rows no longer wrap.** A long query or
+  status message made the frame taller than the terminal and pushed the header
+  off the top. Each row is now one line, cut at the right edge.
 - **`graph_package` and `graph package` now accept `.` and `./dir`.**
   `.` shows root signatures and a bounded list of source areas. `./dir`
   resolves that exact repository-relative directory without falling back to
