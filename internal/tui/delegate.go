@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/bubbles/list"
 	tea "github.com/charmbracelet/bubbletea"
@@ -74,14 +75,14 @@ func truncate(s string, n int) string {
 	return strings.TrimRight(lipgloss.NewStyle().MaxWidth(n-1).Render(s), " ") + "…"
 }
 
-// displayText rewrites emoji sequences that terminals without grapheme
-// clustering draw wider than lipgloss measures. Every pane row is full width, so
+// displayText rewrites emoji sequences and invisible characters that terminals
+// without grapheme clustering draw wider than lipgloss measures. Every pane row is full width, so
 // one extra cell wraps the row and scrolls the whole screen out of place.
-// ponytail: emoji only; add other clusters if a script is seen to misalign.
+// ponytail: emoji and format characters only; add other clusters if a script is seen to misalign.
 func displayText(s string) string {
 	return strings.Map(func(r rune) rune {
 		switch {
-		case r == 0x200D, r == 0xFE0F, r >= 0x1F3FB && r <= 0x1F3FF: // joiner, variation selector, skin tone
+		case unicode.Is(unicode.Cf, r), r == 0xFE0F, r >= 0x1F3FB && r <= 0x1F3FF: // joiner, soft hyphen, bidi mark; variation selector; skin tone
 			return -1
 		case r >= 0x1F1E6 && r <= 0x1F1FF: // flag half: show its letter
 			return 'A' + r - 0x1F1E6
