@@ -78,6 +78,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **MCP tools validate arguments against their input schema.** Unknown keys
   (e.g. `dryRun` for `dry_run`, which used to save for real), missing required
   fields and out-of-range values are tool errors naming the field.
+- **Resizing the terminal no longer blanks the TUI detail pane** or leaves
+  text from the previous size on screen.
 - **Integer arguments accept `5.0` and `5e0`** and reject fractional values.
 - **`scope` docs state the real default, `personal`.** The `mem_save` schema,
   `save --scope` help, `droids-mem schema` and the invalid-scope suggestion
