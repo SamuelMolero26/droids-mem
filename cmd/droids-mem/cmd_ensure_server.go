@@ -22,10 +22,10 @@ import (
 )
 
 func newEnsureServerCmd() *cobra.Command {
+	const probe = 100 * time.Millisecond // interval between healthz probes
 	var (
 		addr    string
 		timeout time.Duration
-		probe   time.Duration
 	)
 	cmd := &cobra.Command{
 		Use:   "ensure-server",
@@ -102,7 +102,6 @@ auto-generated tok_<ULID> persisted 0600. First-run is zero-config.`,
 	}
 	cmd.Flags().StringVar(&addr, "addr", mcpserver.DefaultAddr, "address to probe / pass to spawned serve")
 	cmd.Flags().DurationVar(&timeout, "timeout", 5*time.Second, "max time to wait for healthz")
-	cmd.Flags().DurationVar(&probe, "probe-interval", 100*time.Millisecond, "interval between healthz probes")
 	return cmd
 }
 

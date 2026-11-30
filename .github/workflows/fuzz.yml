@@ -47,7 +47,7 @@ jobs:
           cache: false
 
       - name: Build
-        run: go build -tags "grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_javascript,grammar_subset_python,grammar_subset_swift" -o "$RUNNER_TEMP/droids-mem" ./cmd/droids-mem
+        run: make build VERSION=dev # dev keeps the update banner off
 
       - name: Fuzz
         env:
@@ -55,12 +55,39 @@ jobs:
           BUDGET: ${{ github.event_name == 'pull_request' && '180' || '1800' }}
         run: |
           scripts/bombadil.sh "$RUNNER_TEMP/bombadil"
-          BOMBADIL="$RUNNER_TEMP/bombadil" test/fuzz/run.sh "$UI" "$RUNNER_TEMP/droids-mem" "$BUDGET" "$RUNNER_TEMP/fuzz"
+          BOMBADIL="$RUNNER_TEMP/bombadil" test/fuzz/run.sh "$UI" .build/droids-mem "$BUDGET" "$RUNNER_TEMP/fuzz"
 
-      - name: Upload trace
+      - name: Upload report
+        id: report
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: ${{ runner.temp }}/fuzz/report-${{ matrix.ui }}.html
+          archive: false # one page, opened without unzipping
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload trace and log
+        id: upload
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: fuzz-${{ matrix.ui }}
           path: ${{ runner.temp }}/fuzz
           retention-days: 14
+
+      - name: Summarize failure
+        if: failure()
+        env:
+          UI: ${{ matrix.ui }}
+          REPORT: ${{ steps.report.outputs.artifact-url }}
+          TRACE: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          report="$RUNNER_TEMP/fuzz/report-$UI.md"
+          if [ -f "$report" ]; then
+            echo "**[Open report-$UI.html: the report with screenshots]($REPORT)**" >> "$GITHUB_STEP_SUMMARY"
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No fuzz report: the job failed before or outside the fuzz run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "[Trace and log]($TRACE)" >> "$GITHUB_STEP_SUMMARY"

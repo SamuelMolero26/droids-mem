@@ -18,49 +18,35 @@ type scrubCheckReport struct {
 	Scrubbed       string         `json:"scrubbed"`
 }
 
-// newScrubCmd wires the operator-facing scrub subcommand. Both modes run
+// newScrubCmd wires the operator-facing scrub subcommand. It runs
 // entirely in memory — no DB connection, no boot gate — so the command is
 // safe to run on a stale-baseline database.
 func newScrubCmd() *cobra.Command {
-	var (
-		checkPath string
-		runTests  bool
-	)
+	var checkPath string
 	cmd := &cobra.Command{
 		Use:   "scrub",
-		Short: "Run the v1.0 scrub engine ad-hoc (file check, fixture suite)",
-		Long: `scrub exposes the in-process redaction engine for two human-driven
-workflows:
+		Short: "Run the v1.0 scrub engine ad-hoc against a file",
+		Long: `scrub exposes the in-process redaction engine:
 
   --check <file>   Read the file, run every scrub pattern against its contents,
                    and print the scrubbed body + per-pattern counts as JSON.
                    No database access. Useful when wiring a new lesson source
-                   into the corpus to confirm what would be redacted.
-
-  --test           Run the embedded fixture corpus (testdata/scrub/corpus.yaml,
-                   baked into the binary) and print a pass/fail report. Exit
-                   non-zero when any case fails so CI can gate on it.`,
-		Example: `  droids-mem scrub --check ./draft-lesson.md
-  droids-mem scrub --test`,
+                   into the corpus to confirm what would be redacted.`,
+		Example:     `  droids-mem scrub --check ./draft-lesson.md`,
 		Annotations: map[string]string{bootGateBypass: "true"},
 		RunE: func(_ *cobra.Command, _ []string) error {
-			hasCheck := checkPath != ""
-			if hasCheck == runTests {
-				writeError("usage_error", "specify exactly one of --check <file> or --test", false,
-					withSuggestion("re-run with `droids-mem scrub --check <file>` or `--test`"),
+			if checkPath == "" {
+				writeError("usage_error", "--check <file> is required", false,
+					withField("check"),
+					withSuggestion("re-run with `droids-mem scrub --check <file>`"),
 				)
 				exitWith(ExitUsage)
 			}
-			if checkPath != "" {
-				return runScrubCheck(checkPath)
-			}
-			return runScrubTests()
+			return runScrubCheck(checkPath)
 		},
 	}
 	cmd.Flags().StringVar(&checkPath, "check", "",
 		"Path to a file whose contents should be passed through the scrub patterns.")
-	cmd.Flags().BoolVar(&runTests, "test", false,
-		"Run the embedded fixture corpus and report pass/fail per case.")
 	return cmd
 }
 
@@ -88,18 +74,5 @@ func runScrubCheck(path string) error {
 		PatternVersion: report.PatternVersion,
 		Scrubbed:       scrubbed,
 	})
-	return nil
-}
-
-func runScrubTests() error {
-	rep, err := scrub.RunCorpus()
-	if err != nil {
-		writeError("corpus_load_failed", err.Error(), false)
-		exitWith(ExitError)
-	}
-	writeJSON(rep)
-	if rep.Failed > 0 {
-		exitWith(ExitError)
-	}
 	return nil
 }
