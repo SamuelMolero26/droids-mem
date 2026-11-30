@@ -11,12 +11,21 @@ const page = extract((s) => ({
     "__xss" in (s.window as any),
   key: s.window.location.href.includes("k=v1."),
   shell: s.document.getElementById("q") !== null && s.document.getElementById("view") !== null,
+  overflow: s.document.documentElement.scrollWidth > s.window.innerWidth + 1,
+  searchCut: (() => {
+    const r = s.document.getElementById("q")?.getBoundingClientRect();
+    return r !== undefined && (r.width < 40 || r.left < 0 || r.right > s.window.innerWidth + 1);
+  })(),
+  empty: s.document.getElementById("view")?.childElementCount === 0,
   broken: /\[object |undefined|NaN/.test(s.document.getElementById("view")?.textContent ?? ""),
 }));
 
 export const loadingResolves = always(() => !page.current.stuck);
 export const noMarkupInjection = always(() => !page.current.injected);
 export const keyLeavesAddressBar = always(now(() => page.current.shell).implies(() => !page.current.key));
+export const pageFitsViewport = always(() => !page.current.overflow);
+export const searchStaysUsable = always(() => !page.current.searchCut);
+export const viewNeverBlank = always(() => !page.current.empty);
 export const noBrokenValues = always(() => !page.current.broken);
 
 // The wait lives in the action: an eventually() property would be satisfied as
@@ -44,5 +53,6 @@ export const explore = weighted([
   [6, back],
   [4, forward],
   [2, reload],
+  [8, { SetViewport: { width: [320, 1920], height: [240, 1080] } }],
   ...hashes.map((h): [number, any] => [1, goto(h)]),
 ]);
