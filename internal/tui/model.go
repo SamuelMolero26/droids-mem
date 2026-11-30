@@ -651,6 +651,8 @@ func (m *Model) layout() {
 	detailW := inner * 34 / 100
 	listW := inner - detailW
 	// Subtract 2 from each dimension for the border (left+right, top+bottom).
-	m.list.SetSize(listW-2, bodyH-2)
-	m.detail = viewport.New(detailW-2, bodyH-2)
+	// Clamped because viewport panics on a negative height (terminal under 9 rows).
+	paneH := max(1, bodyH-2)
+	m.list.SetSize(listW-2, paneH)
+	m.detail = viewport.New(detailW-2, paneH)
 }
