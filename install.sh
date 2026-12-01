@@ -61,7 +61,9 @@ case "$VERSION" in
 esac
 
 asset="droids-mem-$VERSION-$os-$arch"
-base="https://github.com/$REPO/releases/download/$VERSION"
+# DROIDS_MEM_BASE_URL is for testing unpublished artifacts (file:// works). The
+# checksum is still verified, but it comes from the same place as the binary.
+base="${DROIDS_MEM_BASE_URL:-https://github.com/$REPO/releases/download/$VERSION}"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM

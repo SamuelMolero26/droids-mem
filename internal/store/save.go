@@ -17,7 +17,6 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/samuelmolero26/droids-mem/internal/scrub"
-	"github.com/samuelmolero26/droids-mem/internal/state"
 )
 
 var validKinds = map[string]bool{
@@ -53,10 +52,11 @@ const defaultOrigin = "manual"
 // distilled lessons; without them the worst-case storage budget (PRD §3.2)
 // blows past the 25 MB target.
 const (
-	MaxTitleLen   = 200
-	MaxWhatLen    = 8192
-	MaxLearnedLen = 4096
-	MaxTagsLen    = 500
+	MaxTitleLen           = 200
+	MaxWhatLen            = 8192
+	MaxLearnedLen         = 4096
+	MaxTagsLen            = 500
+	MaxMemoryPayloadBytes = 6 * 1024
 	// MaxTaskTypeLen / MaxSessionIDLen bound the two free-form identifier
 	// fields. Without caps they bypass the storage budget entirely (every
 	// other field is capped) and bloat the FTS index via task_type. Real
@@ -117,6 +117,11 @@ type SaveRequest struct {
 	// independent of created_at (which always means "entered this store").
 	// Pure provenance: it is never an ordering key.
 	AuthoredAt int64 `json:"authored_at,omitempty"`
+	// allowOversizedPayload is reserved for ImportShared rows: imports are
+	// bounded by per-field caps only, because the importer cannot verify any
+	// peer-supplied provenance that would mark a row as pre-cap. Scrubbing and
+	// every other validation rule still apply.
+	allowOversizedPayload bool
 }
 
 // resolveAuthoredAt clamps an out-of-range stamp to now: authored_at crosses
@@ -160,7 +165,7 @@ type ValidationError struct {
 	Message    string `json:"message"`
 	Retryable  bool   `json:"retryable"`
 	Suggestion string `json:"suggestion,omitempty"`
-	// Limit/Actual are set only on field_too_large, both in bytes.
+	// Limit/Actual are set on byte-budget errors.
 	Limit           int                `json:"limit,omitempty"`
 	Actual          int                `json:"actual,omitempty"`
 	OffendingTags   []string           `json:"offending_tags,omitempty"`
@@ -220,7 +225,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 
 	// Both dedupe layers end the same way: force overwrites the matched row,
 	// otherwise the save is skipped and reports what it matched.
-	hitDupe := func(m *matchedRow, reason, outcome string, sim float64) (*SaveResponse, error) {
+	hitDupe := func(m *matchedRow, reason string, sim float64) (*SaveResponse, error) {
 		if req.Force {
 			resp, err := forceUpdateConn(ctx, conn, m.ID, sessionID, req, fp, now, scrubCountsJSON)
 			if err != nil {
@@ -238,7 +243,6 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 			return nil, fmt.Errorf("commit skip: %w", err)
 		}
 		committed = true
-		logSaveOutcome(req, outcome, sim, m.ID)
 		return &SaveResponse{
 			Status:         "skipped",
 			Reason:         reason,
@@ -257,7 +261,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		return nil, fmt.Errorf("fingerprint check: %w", err)
 	}
 	if existing != nil {
-		return hitDupe(existing, "duplicate", "skipped_fingerprint", 0)
+		return hitDupe(existing, "duplicate", 0)
 	}
 
 	// layer 2: near-duplicate via BM25 top-K + Jaccard
@@ -266,7 +270,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		return nil, fmt.Errorf("near-duplicate check: %w", err)
 	}
 	if matched != nil && similarity >= jaccardDupeThreshold {
-		return hitDupe(matched, "near_duplicate", "skipped_jaccard", similarity)
+		return hitDupe(matched, "near_duplicate", similarity)
 	}
 
 	id := "mem_" + ulid.Make().String()
@@ -344,12 +348,6 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	}
 	committed = true
 
-	nearMissID := ""
-	if matched != nil {
-		nearMissID = matched.ID
-	}
-	logSaveOutcome(req, "inserted", similarity, nearMissID)
-
 	// Flag slug fragmentation: a task_type that collides with an existing one
 	// under separator/case normalization. Insert path only — a dedupe skip
 	// returns earlier, and this is orientation, not a gate. Best-effort: the
@@ -389,7 +387,12 @@ func nearMissTaskType(ctx context.Context, conn *sql.Conn, want string) (string,
 		if err := rows.Scan(&tt, &c); err != nil {
 			return "", err
 		}
-		if tt != want && normalizeSlug(tt) == wantNorm {
+		// Rows are count-desc: reaching want first means it is the established
+		// spelling, so any colliding slug below it is the stray, not the target.
+		if tt == want {
+			break
+		}
+		if normalizeSlug(tt) == wantNorm {
 			match = tt
 			break
 		}
@@ -399,37 +402,6 @@ func nearMissTaskType(ctx context.Context, conn *sql.Conn, want string) (string,
 
 func normalizeSlug(s string) string {
 	return strings.ReplaceAll(strings.ToLower(s), "_", "-")
-}
-
-// saveTuningRecord is one line of the threshold-tuning dataset (ADR-0026). ids
-// and scalars only — no memory body — so the trust boundary matches mem.db and
-// no scrub is needed. jaccard is omitted on the fingerprint path; the outcome
-// field disambiguates a genuine zero-similarity insert from that omission.
-type saveTuningRecord struct {
-	Ev       string  `json:"ev"`
-	Ts       int64   `json:"ts"`
-	Kind     string  `json:"kind"`
-	TaskType string  `json:"task_type"`
-	Outcome  string  `json:"outcome"` // inserted | skipped_fingerprint | skipped_jaccard
-	Jaccard  float64 `json:"jaccard,omitempty"`
-	Matched  string  `json:"matched,omitempty"`
-}
-
-// logSaveOutcome records the dedupe decision for one save. Dry runs are skipped
-// — they roll back and never persist, so they are predictions, not events.
-func logSaveOutcome(req SaveRequest, outcome string, jaccard float64, matched string) {
-	if req.DryRun {
-		return
-	}
-	state.AppendTuningLog(saveTuningRecord{
-		Ev:       "save",
-		Ts:       time.Now().Unix(),
-		Kind:     req.Kind,
-		TaskType: req.TaskType,
-		Outcome:  outcome,
-		Jaccard:  jaccard,
-		Matched:  matched,
-	})
 }
 
 // withTx runs fn inside a transaction on conn. mode is the BEGIN flavor
@@ -710,7 +682,7 @@ func validate(req *SaveRequest) (*scrub.ScrubReport, error) {
 			Field:      "scope",
 			Message:    "must be 'personal' or 'shared'",
 			Retryable:  true,
-			Suggestion: "omit scope to use the default ('shared')",
+			Suggestion: "omit scope to use the default ('personal')",
 		}
 	}
 
@@ -729,7 +701,7 @@ func validate(req *SaveRequest) (*scrub.ScrubReport, error) {
 	if err := enforceFieldCap("task_type", req.TaskType, MaxTaskTypeLen, "use a short workflow slug, e.g. 'crm_upload'"); err != nil {
 		return nil, err
 	}
-	if err := enforceFieldCap("session_id", req.SessionID, MaxSessionIDLen, "pass the session_id minted by mem_context, or omit it"); err != nil {
+	if err := ValidateSessionID(req.SessionID); err != nil {
 		return nil, err
 	}
 	if err := enforceFieldCap("title", req.Title, MaxTitleLen, "shorten the title to under the cap"); err != nil {
@@ -752,9 +724,6 @@ func validate(req *SaveRequest) (*scrub.ScrubReport, error) {
 	// in FTS + context bundles, so a secret in them is as bad as one in tags.
 	// Same strict-reject policy: the agent rewrites, nothing is auto-stripped.
 	if err := checkIdentifierForSecrets("task_type", req.TaskType); err != nil {
-		return nil, err
-	}
-	if err := checkIdentifierForSecrets("session_id", req.SessionID); err != nil {
 		return nil, err
 	}
 
@@ -784,8 +753,43 @@ func validate(req *SaveRequest) (*scrub.ScrubReport, error) {
 			Scrub:      &agg,
 		}
 	}
+	if !req.allowOversizedPayload {
+		actual := memoryPayloadBytes(*req)
+		if actual > MaxMemoryPayloadBytes {
+			return nil, &ValidationError{
+				Code:       "memory_payload_too_large",
+				Field:      "memory",
+				Message:    fmt.Sprintf("title + what + learned + tags must be at most %d bytes (got %d)", MaxMemoryPayloadBytes, actual),
+				Limit:      MaxMemoryPayloadBytes,
+				Actual:     actual,
+				Retryable:  true,
+				Suggestion: "condense the memory to its essential context and reusable lesson",
+			}
+		}
+	}
 
 	return &agg, nil
+}
+
+// PrepareSaveRequest applies the complete save validation and scrub policy
+// without touching the database. The returned copy is normalized and safe to
+// stage without retaining raw secrets that the eventual Save would redact.
+func PrepareSaveRequest(req SaveRequest) (SaveRequest, error) {
+	_, err := validate(&req)
+	return req, err
+}
+
+// ValidateSessionID applies the same persisted-identifier policy used by Save.
+// Empty is valid because both save and context mint an id when one is omitted.
+func ValidateSessionID(sessionID string) error {
+	if err := enforceFieldCap("session_id", sessionID, MaxSessionIDLen, "pass the session_id minted by mem_context, or omit it"); err != nil {
+		return err
+	}
+	return checkIdentifierForSecrets("session_id", sessionID)
+}
+
+func memoryPayloadBytes(req SaveRequest) int {
+	return len(req.Title) + len(req.What) + len(req.Learned) + len(req.Tags)
 }
 
 // enforceFieldCap measures bytes, not runes — caps protect the byte-denominated

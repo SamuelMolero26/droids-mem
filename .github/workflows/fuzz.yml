@@ -1,0 +1,96 @@
+name: Fuzz
+
+# Long campaigns against develop, and short ones on PRs that touch a UI.
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  # Schedules fire only once this file is on main; a push needs it only on develop.
+  push:
+    branches: [develop]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "internal/tui/**"
+      - "internal/mcpserver/ui/**"
+      - "internal/mcpserver/ui.go"
+      - "test/fuzz/**"
+      - "scripts/bombadil.sh"
+      - ".github/workflows/fuzz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.ui }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        ui: [tui, web]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Schedules run on the default branch; the code worth fuzzing is develop.
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build
+        run: make build VERSION=dev # dev keeps the update banner off
+
+      - name: Fuzz
+        env:
+          UI: ${{ matrix.ui }}
+          BUDGET: ${{ github.event_name == 'pull_request' && '180' || '1800' }}
+        run: |
+          scripts/bombadil.sh "$RUNNER_TEMP/bombadil"
+          BOMBADIL="$RUNNER_TEMP/bombadil" test/fuzz/run.sh "$UI" .build/droids-mem "$BUDGET" "$RUNNER_TEMP/fuzz"
+
+      - name: Upload report
+        id: report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/fuzz/report-${{ matrix.ui }}.html
+          archive: false # one page, opened without unzipping
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload trace and log
+        id: upload
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ matrix.ui }}
+          path: ${{ runner.temp }}/fuzz
+          retention-days: 14
+
+      - name: Summarize failure
+        if: failure()
+        env:
+          UI: ${{ matrix.ui }}
+          REPORT: ${{ steps.report.outputs.artifact-url }}
+          TRACE: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          report="$RUNNER_TEMP/fuzz/report-$UI.md"
+          if [ -f "$report" ]; then
+            echo "**[Open report-$UI.html: the report with screenshots]($REPORT)**" >> "$GITHUB_STEP_SUMMARY"
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No fuzz report: the job failed before or outside the fuzz run." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "[Trace and log]($TRACE)" >> "$GITHUB_STEP_SUMMARY"

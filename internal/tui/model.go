@@ -1,3 +1,5 @@
+// Package tui implements the Memory inspector — an interactive terminal browser
+// over the local memory corpus. It talks to the store in-process.
 package tui
 
 import (
@@ -108,7 +110,10 @@ type tickMsg struct{ gen int }
 
 // Model is the root BubbleTea model for the Memory inspector.
 type Model struct {
-	store memStore
+	// Reads use GetRow (the non-counting fetch) so operator browsing never moves
+	// the Expand signal; deletes route through Prune so FTS sync and transaction
+	// discipline stay in one place.
+	store *store.Store
 	mode  mode
 	focus focus
 
@@ -140,11 +145,6 @@ type Model struct {
 	confirmTarget listItem
 	status        string
 
-	// push/pull do the git side of sharing; defaulted to the real git-shelling
-	// funcs, overridden in tests so the model logic runs without a live repo.
-	push pushFunc
-	pull pullFunc
-
 	width, height int
 	ready         bool
 
@@ -152,12 +152,9 @@ type Model struct {
 	newVersion string // set once checkUpdateCmd finds a newer release
 }
 
-type pushFunc func(ctx context.Context, repo string, s memStore, n int) error
-type pullFunc func(ctx context.Context, repo string, s memStore) (store.ImportResult, error)
-
 // New builds an inspector model over the given store. version is the running
 // build version (main.version), used only for the update-check banner.
-func New(s memStore, version string) Model {
+func New(s *store.Store, version string) Model {
 	ti := textinput.New()
 	ti.Placeholder = "search memories… (≥3 chars)"
 	ti.Prompt = "/ "
@@ -189,14 +186,6 @@ func New(s memStore, version string) Model {
 		counts:    map[string]int{},
 		selected:  selected,
 		version:   version,
-		// memStore is a superset of share.Store, so the wrappers just adapt the
-		// param type; the git transport lives in internal/share (ADR-0029 §5).
-		push: func(ctx context.Context, repo string, s memStore, n int) error {
-			return share.Push(ctx, repo, s, n)
-		},
-		pull: func(ctx context.Context, repo string, s memStore) (store.ImportResult, error) {
-			return share.Fetch(ctx, repo, s)
-		},
 	}
 	return m
 }
@@ -212,7 +201,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
 		m.ready = true
-		return m, nil
+		// layout replaces the detail viewport, so its content is rendered again
+		// at the new width. The clear removes what a frame drawn at the old
+		// width left behind when the narrower terminal wrapped it.
+		m.detailGen++
+		return m, tea.Batch(tea.ClearScreen, m.detailCmd(m.detailGen, m.loadedDetailID))
 
 	case updateMsg:
 		m.newVersion = msg.latest
@@ -570,7 +563,7 @@ func (m Model) shareTargets() []string {
 // batch — sharing is a deliberate action, not a resilient import. The repo is
 // remembered on success so the next share defaults to it (reuse).
 func (m Model) shareCmd(ids []string, repo string) tea.Cmd {
-	s, push := m.store, m.push
+	s := m.store
 	return func() tea.Msg {
 		ctx := context.Background()
 		// Flip must precede export (ExportShared reads scope='shared' from the
@@ -589,7 +582,7 @@ func (m Model) shareCmd(ids []string, repo string) tea.Cmd {
 			}
 			flipped = append(flipped, id)
 		}
-		if err := push(ctx, repo, s, len(flipped)); err != nil {
+		if err := share.Push(ctx, repo, s, len(flipped)); err != nil {
 			revert()
 			return sharedMsg{err: err}
 		}
@@ -600,9 +593,9 @@ func (m Model) shareCmd(ids []string, repo string) tea.Cmd {
 
 // pullCmd pulls repo and imports its pool into the local store (^p).
 func (m Model) pullCmd(repo string) tea.Cmd {
-	s, pull := m.store, m.pull
+	s := m.store
 	return func() tea.Msg {
-		res, err := pull(context.Background(), repo, s)
+		res, err := share.Fetch(context.Background(), repo, s)
 		return pulledMsg{res: res, err: err}
 	}
 }
@@ -651,6 +644,8 @@ func (m *Model) layout() {
 	detailW := inner * 34 / 100
 	listW := inner - detailW
 	// Subtract 2 from each dimension for the border (left+right, top+bottom).
-	m.list.SetSize(listW-2, bodyH-2)
-	m.detail = viewport.New(detailW-2, bodyH-2)
+	// Clamped because viewport panics on a negative height (terminal under 9 rows).
+	paneH := max(1, bodyH-2)
+	m.list.SetSize(listW-2, paneH)
+	m.detail = viewport.New(detailW-2, paneH)
 }

@@ -12,6 +12,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// cutMarker is stripped from fixture inputs/expectations at load time.
+// Fixtures embed it mid-token (e.g. "ghp_[CUT]FIXTURE...") so the at-rest
+// YAML never contains a string matching any secret scanner's token shape.
+const cutMarker = "[CUT]"
+
 type scrubCase struct {
 	Name     string         `yaml:"name"`
 	Category string         `yaml:"category"`
@@ -38,12 +43,12 @@ func loadCorpus(t *testing.T) scrubCorpus {
 	if len(c.Cases) == 0 {
 		t.Fatal("corpus has no cases")
 	}
-	// Strip the [CUT] defang marker (see CutMarker in corpus.go): the
+	// Strip the [CUT] defang marker (see cutMarker): the
 	// at-rest YAML breaks every token shape so secret scanners stay quiet;
 	// the test exercises the reassembled real shape.
 	for i := range c.Cases {
-		c.Cases[i].Input = strings.ReplaceAll(c.Cases[i].Input, CutMarker, "")
-		c.Cases[i].Expected = strings.ReplaceAll(c.Cases[i].Expected, CutMarker, "")
+		c.Cases[i].Input = strings.ReplaceAll(c.Cases[i].Input, cutMarker, "")
+		c.Cases[i].Expected = strings.ReplaceAll(c.Cases[i].Expected, cutMarker, "")
 	}
 	return c
 }

@@ -82,16 +82,17 @@ Single binary, layered. Don't bypass layers:
    - `doctor.go` / `inspect.go` — health checks (incl. growth warnings), introspection
    - `prune.go` — manual deletion + `--suggest-dupes` cluster discovery; never automatic
    - `eval_engine_test.go` — recall eval engine, test-only: scores paraphrase→memory fixture pairs against `mem_search`/`mem_context`; driven by `recall_benchmark_test.go`. Store code imports `internal/scrub` directly (no alias layer).
-4. **`internal/scrub/`** — the scrub *engine*: `spec.yaml` (embedded declarative detector spec, single source of truth, pinned-hash version enforcement), `scrub.go` (single-pass collect → overlap-resolve → splice, windowed scanning), `entropy.go` (deterministic gate for usage-class detectors), `corpus.go` + `testdata/` (fixture corpus, `[CUT]` defang convention). No store imports.
+4. **`internal/scrub/`** — the scrub *engine*: `spec.yaml` (embedded declarative detector spec, single source of truth, pinned-hash version enforcement), `scrub.go` (single-pass collect → overlap-resolve → splice, windowed scanning), `entropy.go` (deterministic gate for usage-class detectors), `testdata/` (fixture corpus run by `scrub_test.go`, `[CUT]` defang convention). No store imports.
 5. **`internal/db/`** — `db.go` opens connection + applies pragmas; `schema.go` holds raw DDL string.
 6. **`internal/state/`** — `LoadOrCreateToken()` is the canonical bearer-token resolver. Owns all `~/.droids-mem/` file ops.
-7. **`internal/graph/`** — native code-graph subsystem: per-repo symbol/call-edge index under `~/.droids-mem/graphs/<hash>/graph.db`, hybrid: Go (resolved, go/packages+CHA) + Python/TS/JS mapper (syntactic, gotreesitter, precision: syntactic). STILL `stale: true` = whole-graph fallback, `carried: true` + `stale_units` = per-unit degraded, `rebuilding` flag. Staleness-check-on-query via a `.go` count/size/max-mtime stamp; A stamp whose build already failed is **not** rebuilt again until the stamp moves — retrying identical broken source once per query burns a full `go/packages` load exactly when an agent queries most. The per-repo build lock is a 1-buffered channel, not a mutex: an abandoned cold build holds it until it lands, so waiting on it must be abandonable or every other caller's deadline is unenforceable — `acquireLock` takes an uncontended lock unconditionally and only a contended one respects ctx. Graph db handles are refcounted (`connEntry`): a rebuild landing mid-query retires the handle but cannot close it until the last caller releases, so `ensureFresh`'s returned `release` func must always be deferred. `<hash>` is `sha256(canonical repo path)[:6]`, and that path is **normalized to the module root** (nearest ancestor `go.mod`) — a subdirectory would otherwise key a second cache built from only that subtree while `meta.module` still named the whole module, silently under-reporting callers and `transitive_callers`. That channel lock lives on `Manager`, so it cannot see other processes; under stdio (one server process per agent session) N sessions each ran a full type-check of the same tree. Builds therefore also take a `flock` on `<dir>/.build.lock` and **re-check the on-disk stamp after acquiring it** — the re-check is what turns queueing into coalescing, and it reads the stamp straight off disk because the file was replaced by a *different* process. A successful build sweeps cache dirs nothing can reach: repo path gone (deleted worktree, temp dir), or a repo that no longer keys to that dir. The sweep never deletes what it cannot prove — an unopenable db, a missing `meta.repo`, or a `Stat` error that is not `fs.ErrNotExist` all mean keep. Shares NOTHING with the Memory model — no scrub, no dedupe, no retention, never mem.db. Consumed by `cmd_graph.go` (boot-gate bypassed — annotations don't inherit, each leaf carries the bypass) and `internal/mcpserver/graph_tools.go`. A call *into* a closure is not an edge; a call made *from* inside a closure is, attributed to the enclosing declaration.
+7. **`internal/graph/`** — native code-graph subsystem: per-repo symbol/call-edge index under `~/.droids-mem/graphs/<hash>/graph.db`, hybrid: Go (resolved, go/packages+CHA) + Python/TS/JS/Swift mapper (syntactic, gotreesitter, precision: syntactic). STILL `stale: true` = whole-graph fallback, `carried: true` + `stale_units` = per-unit degraded, `rebuilding` flag. Staleness-check-on-query via a `.go` count/size/max-mtime stamp; A stamp whose build already failed is **not** rebuilt again until the stamp moves — retrying identical broken source once per query burns a full `go/packages` load exactly when an agent queries most. The per-repo build lock is a 1-buffered channel, not a mutex: an abandoned cold build holds it until it lands, so waiting on it must be abandonable or every other caller's deadline is unenforceable — `acquireLock` takes an uncontended lock unconditionally and only a contended one respects ctx. Graph db handles are refcounted (`connEntry`): a rebuild landing mid-query retires the handle but cannot close it until the last caller releases, so `ensureFresh`'s returned `release` func must always be deferred. `<hash>` is `sha256(canonical repo path)[:6]`, and that path is **normalized to the module root** (nearest ancestor `go.mod`) — a subdirectory would otherwise key a second cache built from only that subtree while `meta.module` still named the whole module, silently under-reporting callers and `transitive_callers`. That channel lock lives on `Manager`, so it cannot see other processes; under stdio (one server process per agent session) N sessions each ran a full type-check of the same tree. Builds therefore also take a `flock` on `<dir>/.build.lock` and **re-check the on-disk stamp after acquiring it** — the re-check is what turns queueing into coalescing, and it reads the stamp straight off disk because the file was replaced by a *different* process. A successful build sweeps cache dirs nothing can reach: repo path gone (deleted worktree, temp dir), or a repo that no longer keys to that dir. The sweep never deletes what it cannot prove — an unopenable db, a missing `meta.repo`, or a `Stat` error that is not `fs.ErrNotExist` all mean keep. Shares NOTHING with the Memory model — no scrub, no dedupe, no retention, never mem.db. Consumed by `cmd_graph.go` (boot-gate bypassed — annotations don't inherit, each leaf carries the bypass) and `internal/mcpserver/graph_tools.go`. A call *into* a closure is not an edge; a call made *from* inside a closure is, attributed to the enclosing declaration.
    - Agent cheat-sheet: `graph_package`/`graph_symbol` accept dotted/slash/bare/dir packages; bare/`Class.method`/full qname symbols work.
    - Package examples: `internal/store`, `internal/graph`, `store`, `.` all resolve; Python `pkg.mod` dotted path.
    - `DEFAULT_WEIGHTS` / module-level constants never resolve — `rg` them.
    - `tests/`, `__pycache__/`, `*.ipynb` excluded (ADR-0034 7a) → `transitive_callers` understates; `rg tests/` to verify.
    - `precision: syntactic` + `syntacticHint` = heuristic edges — treat as approximate.
    - Fence is ```python for Python symbols; `doc` empty on mapper languages.
+   - Swift: own tags + call queries (gotreesitter's builtin finds types only; its FactCalls returns 0 for Swift). `Tests/`, `*Tests.swift`, `Pods/`, `Carthage/`, `DerivedData/` excluded; exported = not `private`/`fileprivate`; overloads share one qname. Parse-error recovery can drop a file's later symbols (~80% func recall on an AppKit app; SwiftUI/result builders worse) and one file can parse for seconds — each parse is capped at 2 s, skip-and-count.
 
 ## Data model invariants
 
@@ -109,20 +110,34 @@ Two layers, both must pass before insert:
 
 Both layers run inside a `BEGIN IMMEDIATE` transaction to close the dedupe race.
 
+The persisted authored payload (`title + what + learned + tags`) is capped at
+6 KiB after trimming and scrubbing. New writes reject over-cap content with a
+retryable structured error. Shared-pool imports are accepted regardless and
+bounded only by per-field caps — nothing on the wire can prove a row predates
+the cap. `doctor` warns about oversized rows; a `supersedes`/`force` save
+replaces one and goes through the cap.
+
 ## Context bundle
 
-Two-tier model. No `--limit` flag; tier sizes are hardcoded constants.
+Two-tier model. No `--limit` flag; retrieval priorities are hardcoded and the
+final encoded transport response never exceeds 40,000 bytes.
 
-**Always tier** (full `learned` body):
-- `last_session` — 1× latest `session_summary` for `task_type` (optional)
-- `user_rules[]` — newest 5 `user_rule` rows for `task_type` (decision #20)
+**Always tier**:
+- `last_session` — latest `session_summary` for `task_type` (optional)
+- `user_rules[]` — newest rules first; orient/refresh prioritize the newest 5
 
-**Browse tier** (title + 120-rune snippet from `what`):
+**Browse tier**:
 - rule stubs — `user_rule` rows beyond the always-tier 5, title-only, listed first
-- ≤10 `error_resolution` by BM25 rank
-- ≤10 `task_pattern` by BM25 rank
+- ranked `error_resolution` and `task_pattern` memories (orient: ≤10 each with
+  snippets; deep: ≤5 each with full bodies when they fit)
 
-Response shape: `{ task_type, last_session?, user_rules[], user_rules_total, browse[] }`. Each item has `tier: "always"|"browse"`. All reads are wrapped in `BEGIN DEFERRED` for a consistent snapshot.
+Selection is two-phase inside one `BEGIN DEFERRED`: bounded metadata/stubs first,
+then bodies only for selected IDs. Bodies are upgraded in priority order using
+the final encoded JSON size, so escaping cannot bypass the limit. A body that
+does not fit remains a stub; candidates that do not fit at all are counted in
+`omitted_count` and `omitted_by_kind`. `stubbed_count` and `reason` disclose
+budget effects. Recover stubs with `mem_get`; recover omissions with
+`mem_search` then `mem_get`.
 
 Session retention: on `session_summary` save, delete oldest if > 5 for that `task_type`.
 
@@ -139,6 +154,7 @@ Session retention: on `session_summary` save, delete oldest if > 5 for that `tas
 8 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root).
 
 - `mem_context` mints `session_id` (stateless server — agent stores and reuses it).
+- Tool arguments are validated against each tool's input schema before the handler runs (`WithInputSchemaValidation` + `WithStrictInputSchemaDefault`): unknown keys and fractional integers are rejected as tool errors (`input schema validation failed: ...`); integer fields accept integral encodings (`5`, `5.0`, `5e0`).
 - Auth: `Authorization: Bearer <token>` on every `/mcp` request. Stdio transport (`serve --stdio`) has no port/token — the pipe is private to the spawning host; same tool surface and instructions. Claude Code shows the model only the first 2048 chars of `instructions` (measured), so rules past that never land: keep the numbered core loop in the first 512 chars and the whole string under 2048.
 - `*store.ValidationError` → MCP tool error `{error, field, message}`; other runtime errors → structured envelope `{status, error, message, retryable, suggestion}` (dominant case: transient `BEGIN IMMEDIATE` write-lock timeout).
 - SIGTERM → `http.Server.Shutdown` (10 s grace) → `db.Close`.

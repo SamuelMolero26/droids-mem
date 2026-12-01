@@ -141,13 +141,16 @@ func TestRenderSymbol_StaleUnitsCappedWithHint(t *testing.T) {
 	if strings.Contains(out, "pkg005") {
 		t.Errorf("inlined a unit past the cap:\n%s", out)
 	}
+	// The line is the only place the consequence is stated; tool descriptions
+	// no longer explain stale_units.
+	if !strings.Contains(out, "edges carried from the previous build") {
+		t.Errorf("stale_units line does not state its consequence:\n%s", out)
+	}
 }
 
 // TestRenderSymbol_StaleWordingNotClaimedWithoutFailure pins task 6.8's
-// reword: a Stale freshness with NO IndexError (a benign in-flight rebuild,
-// which is what a successful partial build looks like mid-async-rebuild)
-// must not claim "no longer type-checks" — that phrase is reserved for a
-// genuine recorded build failure (IndexError present).
+// reword: a Stale freshness with NO IndexError must not claim "no longer
+// type-checks" — the render only quotes a reason it actually has.
 func TestRenderSymbol_StaleWordingNotClaimedWithoutFailure(t *testing.T) {
 	r := &SymbolResponse{Repo: "/repo", Freshness: Freshness{Stamp: "v1", Stale: true, Rebuilding: true}}
 	out := RenderSymbol(r)

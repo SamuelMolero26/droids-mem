@@ -67,7 +67,7 @@ func newGraphCmd() *cobra.Command {
 	var repo string
 	cmd := &cobra.Command{
 		Use:   "graph",
-		Short: "Query a repo's code graph — Go, Python, TypeScript, JavaScript",
+		Short: "Query a repo's code graph — Go, Python, TypeScript, JavaScript, Swift",
 		Long: `graph indexes a repo's symbols and call edges and answers surgical
 code questions without file crawling.
 
@@ -167,7 +167,8 @@ automatically when the repo changes.`,
 	var packageFlag string
 	packageCmd := &cobra.Command{
 		Use:         "package <path>",
-		Short:       "Show a package's exported surface (signatures only)",
+		Short:       "Show package or directory signatures",
+		Long:        "Show exported signatures for a package name or suffix. Use . for the repository overview or ./dir for an exact repo-relative directory.",
 		Args:        cobra.MaximumNArgs(1),
 		Annotations: bypass,
 		RunE: func(cmd *cobra.Command, args []string) error {

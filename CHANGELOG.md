@@ -5,6 +5,101 @@ All notable changes to droids-mem are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Swift repos now get a code graph.** `.swift` files are indexed by the
+  syntactic mapper tier alongside Python/TS/JS: types, protocols, methods,
+  initializers, extensions (nested under the extended type) and member
+  properties, plus call edges resolved through the existing ladder.
+  SwiftPM `Tests/`, `*Tests.swift`, `Pods/`, `Carthage/` and `DerivedData/`
+  are excluded. Edges are heuristic (`precision: syntactic`), and files with
+  parse errors can lose later symbols. Every mapper parse is now capped at
+  2 s; a file that exceeds it is skipped and counted.
+- **Claude Code sessions and built-in subagents now receive graph-first
+  lifecycle context.** Install manages a `SubagentStart` hook alongside
+  `SessionStart`; both emit the same embedded guidance to select hidden or
+  pending graph tools with `ToolSearch`, wait for graph rebuilds, verify
+  degraded results against source, and fall back safely when graph access
+  fails. Session-start orphan recovery is unchanged.
+- **Memory writes and context delivery now have explicit attention budgets.**
+  New saves cap the combined authored payload at 6 KiB, while `mem_context`
+  keeps encoded responses under 40,000 bytes through deterministic stubs and
+  categorized omissions with `mem_get` / `mem_search` recovery paths. Context
+  loading selects bounded metadata before fetching only the bodies that fit.
+  Shared-pool imports stay bounded by per-field caps only, so pre-cap memories
+  survive import; `doctor` counts rows over the cap, and a `--supersedes` save
+  shortens them.
+
+### Changed
+- **Graph freshness is per file, not per repo.** Editing one file used to mark
+  every graph answer `stale` until a 3-4 s whole-module rebuild landed, even
+  answers from untouched files. graph.db now stores a per-file census; results
+  whose file changed since indexing carry `changed: true` (symbol, callers,
+  callees, package rows) and freshness lists `changed_files` (capped, with a
+  total). `stale` now means only that the current source failed to build and
+  the previous index is served — what the tool docs always claimed.
+- **`graph_build_wait` waits 30 s by default (was 10 s).** A cold build of a
+  ~1M-LOC Go tree takes ~14 s, so the old default timed out on large repos.
+  Still under the ~60 s cap some MCP hosts apply to a tool call.
+- **Session start routes to `mem_context` with a query.** The core loop sent
+  agents to `mem_search` at task start, which surfaced a standing `user_rule`
+  in only 6% of queries under load. Task start now calls `mem_context`
+  (`task_type` = repo name, `query` = task); `mem_search` covers topic shifts
+  (#216).
+- **Smaller always-sent prompt.** Server instructions shrink 1938 → 1309 chars
+  and the eight tool definitions 13.8 KB → 8.9 KB (−36%), with the same rules
+  and output semantics. Graph degradation (`stale`, `carried`, `stale_units`)
+  is no longer explained up front: responses already carry a hint when it
+  happens, and the `stale_units` line now states its consequence.
+
+### Removed
+- **Threshold-tuning log.** `DROIDS_MEM_TUNING_LOG` and its `tuning.jsonl`
+  append log are gone; it was an internal-only diagnostic. An existing
+  `tuning.jsonl` in the state dir is left untouched.
+
+### Fixed
+- **Long TUI header, search and footer rows no longer wrap.** A long query or
+  status message made the frame taller than the terminal and pushed the header
+  off the top. Each row is now one line, cut at the right edge.
+- **`graph_package` and `graph package` now accept `.` and `./dir`.**
+  `.` shows root signatures and a bounded list of source areas. `./dir`
+  resolves that exact repository-relative directory without falling back to
+  a similarly named package elsewhere (#230).
+- **A timed-out `graph_build_wait` no longer lists every file as changed
+  after an upgrade.** While the cold build replacing a graph from an older
+  binary ran, the timeout response qualified that old graph against the
+  current files. It now reports no graph yet, the way queries already treat it.
+- **Edits under `testdata/` or a nested Go module no longer rebuild the
+  graph.** The stamp walk counted directories `packages.Load("./...")` never
+  loads, forcing full rebuilds that produced an identical graph. The mapper
+  walk follows the same scope. A nested `go.mod` is still in scope when the
+  root has no `go.mod` or uses a `go.work`.
+- **The graph viewer shows "Page not found" for a malformed or unknown URL
+  hash** instead of failing silently or staying on "Loading…".
+- **MCP tools validate arguments against their input schema.** Unknown keys
+  (e.g. `dryRun` for `dry_run`, which used to save for real), missing required
+  fields and out-of-range values are tool errors naming the field.
+- **Resizing the terminal no longer blanks the TUI detail pane** or leaves
+  text from the previous size on screen.
+- **Integer arguments accept `5.0` and `5e0`** and reject fractional values.
+- **`scope` docs state the real default, `personal`.** The `mem_save` schema,
+  `save --scope` help, `droids-mem schema` and the invalid-scope suggestion
+  still said `shared`, so agents skipped `scope` expecting to share and the
+  memory never reached the share pool. Runtime behavior is unchanged (#210).
+- **The TUI no longer crashes in terminals under 9 rows**, and no longer
+  scrambles when a title or typed text holds flag or joined emoji or invisible
+  characters, or wraps rows with wide (CJK) characters.
+- **The TUI delete prompt always shows `[y/N]`.** A long title pushed it off
+  screen while `y` still deleted.
+- **Failed session-summary flushes no longer delete staged recovery state.**
+  Staging validates and scrubs before replacing an earlier checkpoint; legacy
+  over-cap shared rows remain importable and are surfaced by `doctor`.
+- **`task_type_hint` no longer redirects the established slug to a stray.**
+  Saving under the majority spelling (`droids-mem`, hundreds of rows) while a
+  stray variant existed (`droids_mem`, a handful) told the agent to switch to
+  the stray. The hint now fires only when the saved slug is the minority.
+
 ## [1.3.0] — 2026-09-30
 
 Headline: a browser viewer for the code graph, leaner `mem_search` and

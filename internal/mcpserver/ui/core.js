@@ -133,7 +133,7 @@ DM.setBadges = function (f, o) {
     box.append(b);
   };
   if (o.syntactic) add('warn', 'approximate', 'Heuristic (syntactic) edges, not type-checked');
-  if (f.stale) add('warn', 'stale', 'Sources changed since the graph was built');
+  if (f.stale || f.changed_files_total) add('warn', f.stale ? 'stale' : 'changed', 'Sources changed since the graph was built');
   if (f.rebuilding) add('info', 'rebuilding');
   if (o.carried || f.stale_units_total) add('warn', 'carried', 'Some packages use edges carried from an earlier build');
   if (f.index_error) add('bad', 'index error', f.index_error);
@@ -151,11 +151,13 @@ DM.route = async function () {
   var h = location.hash.replace(/^#\/?/, '');
   var i = h.indexOf('/');
   var name = (i < 0 ? h : h.slice(0, i)) || 'map';
-  var arg = i < 0 ? '' : decodeURIComponent(h.slice(i + 1));
+  var arg = '';
+  var view = Object.hasOwn(DM.views, name) ? DM.views[name] : null;
+  // A hand-edited hash can hold a malformed escape such as "%".
+  try { arg = i < 0 ? '' : decodeURIComponent(h.slice(i + 1)); } catch (e) { view = null; }
   var t = ++DM.seq;
   var main = document.getElementById('view');
   document.getElementById('badges').textContent = '';
-  var view = DM.views[name];
   if (!view) return DM.note(main, 'Page not found.');
   var sf = name === 'sym' || name === 'flow';
   // An empty #/sym/ or #/flow/ resolves to the last symbol in the trail.

@@ -47,7 +47,7 @@ func (m Model) searchView() string {
 		pill = sharedChip.Render("scope:"+m.query.scope+" ×") + " " + pill
 	}
 	pill += " " + hintStyle.Render("⇥ cycle")
-	left := m.search.View()
+	left := displayText(m.search.View())
 	gap := max(1, m.width-lipgloss.Width(left)-lipgloss.Width(pill))
 	return chromeRow(m.width).Render(left + strings.Repeat(" ", gap) + pill)
 }
@@ -66,7 +66,9 @@ func (m Model) bodyView(bodyH int) string {
 
 	row := lipgloss.JoinHorizontal(lipgloss.Top, sidebar, list, detail)
 	if m.mode == modeConfirm {
-		return row + "\n" + dangerStyle.Render(fmt.Sprintf("Delete %q?  [y/N]", m.confirmTarget.title))
+		// Truncated so [y/N] stays on screen: y deletes whether or not it shows.
+		title := truncate(strconv.Quote(m.confirmTarget.title), m.width-len("Delete ?  [y/N]"))
+		return row + "\n" + dangerStyle.Render("Delete "+title+"?  [y/N]")
 	}
 	if m.mode == modeShare { // amber confirm dialog, centered over a dimmed list
 		return lipgloss.Place(m.width, bodyH, lipgloss.Center, lipgloss.Center, m.shareDialog())
@@ -119,7 +121,7 @@ func (m Model) shareDialog() string {
 	b.WriteString("\n\n")
 	b.WriteString(shareWarn.Render("⚠ Shared copies enter the git-tracked pool and can't be fully\n  retracted — anyone who pulled keeps their copy."))
 	b.WriteString("\n\n")
-	b.WriteString(metaStyle.Render("Memory repo:") + " " + m.repoInput.View())
+	b.WriteString(metaStyle.Render("Memory repo:") + " " + displayText(m.repoInput.View()))
 	b.WriteString("\n\n")
 	b.WriteString(footerKey.Render("esc") + footerStyle.Render(" cancel") + "   " + shareBtn.Render(fmt.Sprintf("↵ Push %d", n)))
 	return shareBox.Render(b.String())
@@ -219,7 +221,7 @@ func renderDetail(mem *store.Memory, neighbors []store.Neighbor, w int) string {
 	var b strings.Builder
 	b.WriteString(sectionLabel.Render("MEMORY"))
 	b.WriteString("\n\n")
-	b.WriteString(titleStyle.Width(wrap).Render(mem.Title))
+	b.WriteString(titleStyle.Width(wrap).Render(displayText(mem.Title)))
 	b.WriteString("\n\n")
 
 	chips := []string{pillStyle.Render(mem.Kind)}
@@ -246,7 +248,7 @@ func renderDetail(mem *store.Memory, neighbors []store.Neighbor, w int) string {
 	if body == "" {
 		body = mem.What
 	}
-	b.WriteString(bodyStyle.Width(wrap).Render(body))
+	b.WriteString(bodyStyle.Width(wrap).Render(displayText(body)))
 	b.WriteString("\n\n")
 	b.WriteString(sectionLabel.Render("CONNECTIONS"))
 	b.WriteString("\n")
@@ -278,7 +280,7 @@ func renderConnections(neighbors []store.Neighbor, wrap int) string {
 		b.WriteString(connDotStyle(n.Kind).Render("●"))
 		b.WriteString(connSpine.Render("─"))
 		b.WriteByte(' ')
-		b.WriteString(connTitle.Render(truncate(n.Title, room)))
+		b.WriteString(connTitle.Render(truncate(displayText(n.Title), room)))
 		b.WriteByte('\n')
 		b.WriteString(connSpine.Render("│"))
 		b.WriteString("  ")

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ const (
 	maxPathDepth         = 10
 	maxMatches           = 20
 	maxPkgSymbols        = 200
+	maxRootAreas         = 12
 	maxNavigationResults = 32
 	// Hints are surface-neutral (ADR-0027): they name the action + the qname to
 	// re-query with, never a specific invocation ("graph_symbol" vs
@@ -26,11 +28,9 @@ const (
 	searchHint    = "no exact symbol match; these are the closest by relevance — re-query with one qname from matches for its full body, callers, and callees"
 	maxSeeds      = 10  // search-fallback menu size
 	blastCap      = 500 // transitive-caller count sentinel (compute + number guard)
-	// staleGraphHint no longer claims the repo "no longer type-checks" — Stale
-	// also covers a benign in-flight rebuild with no failure at all (a partial
-	// build that itself succeeds is never stale; see graph.go's Freshness doc).
-	// freshness.index_error, when present, carries the real failure reason.
-	staleGraphHint = "graph is stale: serving the last good index while it updates (see freshness.index_error if the last build failed)"
+	// staleGraphHint: Stale means the current source failed to build (see
+	// graph.go's Freshness doc); a pending rebuild is flagged per row instead.
+	staleGraphHint = "graph is stale: the current source failed to build, so the last good index is served (see freshness.index_error)"
 	// The two tiers exclude tests for different reasons and leave the agent
 	// different escape hatches, so they cannot share one wording. Go indexes
 	// _test.go declarations (packages.Load Tests:true) and merely keeps them
@@ -57,8 +57,14 @@ const (
 	// retained slice is same-package-first then alphabetical — a partial slice,
 	// NOT the closest callers. callers_total/callees_total carry the real count
 	// (depth=1 only). Redirect: narrow with direction+depth=1 or graph_package.
-	truncatedHint  = "neighbor list is a partial slice at the cap (see *_total), not the closest — narrow with a single direction at depth=1, or graph_package"
-	rebuildingHint = "graph is being rebuilt asynchronously — use graph_build_wait to block until ready, or retry"
+	truncatedHint = "neighbor list is a partial slice at the cap (see *_total), not the closest — narrow with a single direction at depth=1, or graph_package"
+	// rebuildingHint is attached only when a row is changed: an answer drawn
+	// from untouched files is current and needs no wait.
+	rebuildingHint = "rows marked changed come from files edited since indexing and may be out of date; a rebuild is running — use graph_build_wait to block until ready, or retry"
+	// additionsHint covers what no row flag can: a caller or implementer added
+	// in a changed file is absent until the rebuild lands, even when every
+	// returned row is from an untouched file. %d is ChangedFilesTotal.
+	additionsHint = "%d file(s) changed since indexing, so callers/implementers added there may be missing and rows marked changed may be out of date; a rebuild is running — graph_build_wait gives complete lists"
 	// carriedHint names WHICH half of a carried answer is degraded. Carried
 	// alone is a bare fact, and the safe reading of a bare fact is to distrust
 	// the whole response — which discards a freshly-analyzed caller list, the
@@ -127,6 +133,8 @@ type Neighbor struct {
 	File      string `json:"file"`
 	Line      int    `json:"line"`
 	Depth     int    `json:"depth"`
+	// Changed: this row's file was edited since the graph was indexed.
+	Changed bool `json:"changed,omitempty"`
 }
 
 // NavigationDestination is a proven Next.js navigation outcome projected for
@@ -186,6 +194,9 @@ type SymbolResponse struct {
 	// build's carried_units set) — a partial-index honesty signal distinct
 	// from Freshness.Stale (which a successful partial build does not set).
 	Carried bool `json:"carried,omitempty"`
+	// Changed reports the queried symbol's file was edited since indexing, so
+	// its line, source, and edges may be out of date until the rebuild lands.
+	Changed bool `json:"changed,omitempty"`
 	// Precision names the queried symbol's own tier: "resolved" (Go,
 	// type-checked) or "syntactic" (mapper: FactCalls + name/containment
 	// heuristics, never type-checked). Because the two edge subgraphs are
@@ -240,7 +251,7 @@ func escapeLike(s string) string {
 // grammar name — the only lookup Precision derivation needs. Any extension
 // outside this set (in practice, only ".go") is the resolved tier.
 var mapperFileExtensions = map[string]bool{
-	".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true, ".cts": true, ".mts": true, ".py": true,
+	".ts": true, ".tsx": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true, ".cts": true, ".mts": true, ".py": true, ".swift": true,
 }
 
 // symbolPrecision derives a symbol's precision class from its OWN file
@@ -258,6 +269,49 @@ func symbolPrecision(file string) string {
 
 // Symbol resolves and answers a symbol-anchored query against repo's graph.
 func (m *Manager) Symbol(ctx context.Context, req SymbolRequest) (*SymbolResponse, error) {
+	resp, err := m.symbol(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	resp.flagChanged(req)
+	return resp, nil
+}
+
+// flagChanged marks the symbol and every neighbor row whose file changed since
+// indexing. While a rebuild is in flight it points at graph_build_wait when a
+// returned row changed, or when the answer is a caller/implementer list or
+// path — those can miss additions made in changed files, which no row flag
+// shows. A callee-only answer from untouched files is already current.
+func (r *SymbolResponse) flagChanged(req SymbolRequest) {
+	f := r.Freshness
+	if len(f.changed) == 0 {
+		return
+	}
+	anyChanged := false
+	if r.Symbol != nil && f.isChanged(r.Symbol.File) {
+		r.Changed, anyChanged = true, true
+	}
+	for _, list := range [][]Neighbor{r.Callers, r.Callees, r.Path, r.Matches, r.Implementers, r.Satisfies} {
+		for i := range list {
+			if f.isChanged(list[i].File) {
+				list[i].Changed, anyChanged = true, true
+			}
+		}
+	}
+	if !f.Rebuilding {
+		return
+	}
+	callerish := req.To != "" || r.ImplementersTotal != nil ||
+		(req.Direction != "down" && (r.TransitiveCallers != nil || len(r.Callers) > 0))
+	switch {
+	case callerish:
+		r.Hint = addHint(r.Hint, fmt.Sprintf(additionsHint, f.ChangedFilesTotal))
+	case anyChanged:
+		r.Hint = addHint(r.Hint, rebuildingHint)
+	}
+}
+
+func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolResponse, error) {
 	if strings.TrimSpace(req.Repo) == "" {
 		return nil, fmt.Errorf("repo is required: %w", ErrInvalidArgument)
 	}
@@ -382,9 +436,6 @@ func (m *Manager) Symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 	// keep its blast-radius redirect as well as the carried caveat.
 	if resp.Carried {
 		resp.Hint = addHint(resp.Hint, carriedHint)
-	}
-	if fresh.Rebuilding {
-		resp.Hint = addHint(resp.Hint, rebuildingHint)
 	}
 	if resp.Precision == precisionSyntactic {
 		resp.Hint = addHint(resp.Hint, syntacticHint)
@@ -829,7 +880,7 @@ func pathLevel(ctx context.Context, conn *sql.DB, frontier []int64, parent map[i
 // surface of one package.
 type PackageRequest struct {
 	Repo    string
-	Package string // package path or suffix, e.g. "internal/store"
+	Package string // package name/suffix, "." for the root, or "./dir" for an explicit directory
 }
 
 // PackageSymbol is one exported symbol's stub in a package surface.
@@ -840,6 +891,13 @@ type PackageSymbol struct {
 	Doc       string `json:"doc,omitempty"`
 	File      string `json:"file"`
 	Line      int    `json:"line"`
+	Changed   bool   `json:"changed,omitempty"`
+}
+
+// PackageArea is an indexed top-level source directory, not a ranked match.
+type PackageArea struct {
+	Path  string `json:"path"`
+	Files int    `json:"files"`
 }
 
 // PackageResponse answers a scope-anchored query.
@@ -864,6 +922,9 @@ type PackageResponse struct {
 	SymbolsTotal int    `json:"symbols_total,omitempty"`
 	Truncated    bool   `json:"truncated,omitempty"`
 	Hint         string `json:"hint,omitempty"`
+	// Areas are returned only for the root. AreasTotal is set only when capped.
+	Areas      []PackageArea `json:"areas,omitempty"`
+	AreasTotal int           `json:"areas_total,omitempty"`
 }
 
 // isTestFile matches a Go _test.go path inside a SQL predicate. The backslash
@@ -882,8 +943,7 @@ type pkgCount struct {
 	mapper                   bool
 }
 
-// pkgCounts computes pkgCount in one pass, for either resolution tier's WHERE
-// clause.
+// pkgCounts computes pkgCount in one pass for the selected scope.
 func pkgCounts(ctx context.Context, conn *sql.DB, where string, args []any) (pkgCount, error) {
 	// where is a compile-time literal or placeholder ORs, never user text.
 	q := `SELECT
@@ -895,7 +955,7 @@ func pkgCounts(ctx context.Context, conn *sql.DB, where string, args []any) (pkg
 	var c pkgCount
 	var goRows int
 	err := conn.QueryRowContext(ctx, q, args...).Scan(&c.unexported, &c.tests, &c.total, &goRows)
-	// ponytail: tiers are disjoint per package, so "no .go rows" is the mapper.
+	// Go rows are the semantic tier; Go tests have different exclusion rules.
 	c.mapper = goRows == 0
 	return c, err
 }
@@ -982,14 +1042,40 @@ func packageDirWhere(pkg string) (string, []any) {
 	return "(" + strings.Join(clauses, " OR ") + ")", args
 }
 
-// Package returns the exported surface of one package: signatures + first
-// doc line per symbol, never bodies.
+// Package returns exported signatures and first doc lines for a package or
+// directory. The root alias also lists a bounded set of top-level source areas.
 func (m *Manager) Package(ctx context.Context, req PackageRequest) (*PackageResponse, error) {
+	resp, err := m.pkgSurface(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	// Same rule as SymbolResponse.flagChanged.
+	anyChanged := false
+	for i := range resp.Symbols {
+		if resp.Freshness.isChanged(resp.Symbols[i].File) {
+			resp.Symbols[i].Changed, anyChanged = true, true
+		}
+	}
+	if anyChanged && resp.Freshness.Rebuilding {
+		resp.Hint = addHint(resp.Hint, rebuildingHint)
+	}
+	return resp, nil
+}
+
+func (m *Manager) pkgSurface(ctx context.Context, req PackageRequest) (*PackageResponse, error) {
 	if strings.TrimSpace(req.Repo) == "" {
 		return nil, fmt.Errorf("repo is required: %w", ErrInvalidArgument)
 	}
-	if strings.TrimSpace(req.Package) == "" {
+	name := strings.TrimSpace(req.Package)
+	if name == "" {
 		return nil, fmt.Errorf("package is required: %w", ErrInvalidArgument)
+	}
+	explicit := name == "." || strings.HasPrefix(name, "./")
+	if explicit {
+		name = path.Clean(name)
+		if name == ".." || strings.HasPrefix(name, "../") {
+			return nil, fmt.Errorf("package path %q must stay in the repo: %w", req.Package, ErrInvalidArgument)
+		}
 	}
 	conn, release, fresh, err := m.ensureFresh(ctx, req.Repo)
 	if err != nil {
@@ -998,64 +1084,45 @@ func (m *Manager) Package(ctx context.Context, req PackageRequest) (*PackageResp
 	defer release() // hold the handle for every statement below, not just the first
 	m.bump(req.Repo, "package")
 
-	// First tier: exact or suffix (preserves Go and Python leaf behavior).
-	if resolved, err := resolvePackage(ctx, conn, req.Package); err == nil {
-		resp := &PackageResponse{Repo: req.Repo, Freshness: fresh, Package: resolved}
-		var counts pkgCount
-		if counts, err = pkgCounts(ctx, conn, `package = ?`, []any{resolved}); err != nil {
+	resp := &PackageResponse{Repo: req.Repo, Freshness: fresh, Package: name}
+	var where string
+	var args []any
+	switch {
+	case explicit && name == ".":
+		where = `instr(file, '/') = 0`
+		if err := loadRootAreas(ctx, conn, resp); err != nil {
 			return nil, err
 		}
-		resp.Unexported, resp.Tests = counts.unexported, counts.tests
-		rows, err := conn.QueryContext(ctx, `SELECT qname, kind, signature, doc, file, line FROM symbols
-			WHERE package = ? AND exported = 1 AND NOT `+isTestFile+` ORDER BY file, line LIMIT ?`,
-			resolved, maxPkgSymbols+1)
-		if err != nil {
-			return nil, err
+	case explicit:
+		where, args, err = explicitDirectoryWhere(ctx, conn, name)
+		resp.Package = "./" + name
+	default:
+		// Keep the legacy exact/suffix and mapper directory lookups in order.
+		resolved, resolveErr := resolvePackage(ctx, conn, name)
+		switch {
+		case resolveErr == nil:
+			resp.Package = resolved
+			where, args = `package = ?`, []any{resolved}
+		case errors.Is(resolveErr, ErrNotFound):
+			resp.Package = strings.Trim(name, "/")
+			where, args = packageDirWhere(resp.Package)
+		default:
+			return nil, resolveErr
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var s PackageSymbol
-			var doc string
-			if err := rows.Scan(&s.QName, &s.Kind, &s.Signature, &doc, &s.File, &s.Line); err != nil {
-				return nil, err
-			}
-			s.Doc = firstLine(doc)
-			resp.Symbols = append(resp.Symbols, s)
-		}
-		if err := rows.Err(); err != nil {
-			return nil, err
-		}
-		if len(resp.Symbols) > maxPkgSymbols {
-			resp.Symbols = resp.Symbols[:maxPkgSymbols]
-			resp.Truncated = true
-			resp.SymbolsTotal = counts.total
-		}
-		resp.Hint = packageHint(fresh, counts.mapper)
-		return resp, nil
-	} else if !errors.Is(err, ErrNotFound) {
+	}
+	if err != nil {
 		return nil, err
 	}
-
-	// Second tier: directory-level prefix aggregation for JS/TS (and Python dirs).
-	// No exact/suffix package exists — treat the query as a directory path and
-	// aggregate symbols from all descendant modules.
-	pkgNorm := strings.Trim(strings.TrimSpace(req.Package), "/")
-	where, args := packageDirWhere(pkgNorm)
-	var total int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM symbols WHERE `+where, args...).Scan(&total); err != nil { // #nosec G202 -- where is built from placeholder ORs, not user string concatenation
-		return nil, err
-	}
-	if total == 0 {
-		return nil, fmt.Errorf("package %q: %w", req.Package, ErrNotFound)
-	}
-	resp := &PackageResponse{Repo: req.Repo, Freshness: fresh, Package: pkgNorm}
-	// Counts across the aggregated directory.
 	counts, err := pkgCounts(ctx, conn, where, args)
 	if err != nil {
 		return nil, err
 	}
+	emptyScope := counts.total+counts.unexported+counts.tests == 0
+	if emptyScope && len(resp.Areas) == 0 {
+		return nil, fmt.Errorf("package %q: %w", req.Package, ErrNotFound)
+	}
 	resp.Unexported, resp.Tests = counts.unexported, counts.tests
-	sq := `SELECT qname, kind, signature, doc, file, line FROM symbols WHERE ` + where + ` AND exported = 1 AND NOT ` + isTestFile + ` ORDER BY file, line LIMIT ?` // #nosec G202 -- see above
+	sq := `SELECT qname, kind, signature, doc, file, line FROM symbols WHERE ` + where + ` AND exported = 1 AND NOT ` + isTestFile + ` ORDER BY file, line LIMIT ?` // #nosec G202 -- where contains only fixed predicates and placeholders
 	sargs := append(append([]any{}, args...), maxPkgSymbols+1)
 	rows, err := conn.QueryContext(ctx, sq, sargs...)
 	if err != nil {
@@ -1079,8 +1146,62 @@ func (m *Manager) Package(ctx context.Context, req PackageRequest) (*PackageResp
 		resp.Truncated = true
 		resp.SymbolsTotal = counts.total
 	}
-	resp.Hint = packageHint(fresh, counts.mapper)
+	if emptyScope {
+		// An area-only root has no rows from which to infer a language tier.
+		resp.Hint = "no indexed symbols in root files"
+		if fresh.Stale {
+			resp.Hint = addHint(staleGraphHint, resp.Hint)
+		}
+	} else {
+		resp.Hint = packageHint(fresh, counts.mapper)
+	}
+	if len(resp.Areas) > 0 {
+		resp.Hint = addHint(resp.Hint, "areas are indexed top-level directories; query an area path to see its symbols")
+	}
 	return resp, nil
+}
+
+// explicitDirectoryWhere uses direct files when they contain any indexed
+// non-test symbol; otherwise it searches the subtree. Scope depends on file
+// paths, not on package keys or whether a symbol is exported.
+func explicitDirectoryWhere(ctx context.Context, conn *sql.DB, dir string) (string, []any, error) {
+	const subtree = `instr(file, ?) = 1`
+	const direct = subtree + ` AND instr(substr(file, length(?) + 1), '/') = 0`
+	const hasDirectSource = `SELECT EXISTS (SELECT 1 FROM symbols WHERE ` + direct + ` AND NOT ` + isTestFile + `)`
+	prefix := dir + "/"
+	args := []any{prefix, prefix}
+	var found int
+	if err := conn.QueryRowContext(ctx, hasDirectSource, args...).Scan(&found); err != nil {
+		return "", nil, fmt.Errorf("resolve directory %q: %w", dir, err)
+	}
+	if found != 0 {
+		return direct, args, nil
+	}
+	return subtree, []any{prefix}, nil
+}
+
+func loadRootAreas(ctx context.Context, conn *sql.DB, resp *PackageResponse) error {
+	rows, err := conn.QueryContext(ctx, `SELECT './' || substr(file, 1, instr(file, '/') - 1) AS area,
+		COUNT(DISTINCT file), COUNT(*) OVER ()
+		FROM symbols WHERE instr(file, '/') > 0 AND NOT `+isTestFile+`
+		GROUP BY area ORDER BY area LIMIT ?`, maxRootAreas)
+	if err != nil {
+		return fmt.Errorf("query root source areas: %w", err)
+	}
+	defer rows.Close()
+
+	var total int
+	for rows.Next() {
+		var area PackageArea
+		if err := rows.Scan(&area.Path, &area.Files, &total); err != nil {
+			return err
+		}
+		resp.Areas = append(resp.Areas, area)
+	}
+	if total > len(resp.Areas) {
+		resp.AreasTotal = total
+	}
+	return rows.Err()
 }
 
 // packageHint assembles a package surface's hint with the tier-correct
@@ -1090,12 +1211,8 @@ func packageHint(fresh Freshness, mapper bool) string {
 	if mapper {
 		limit = pkgSymbolsLimitMapper
 	}
-	var hints []string
 	if fresh.Stale {
-		hints = append(hints, staleGraphHint)
+		return staleGraphHint + "; " + limit
 	}
-	if fresh.Rebuilding {
-		hints = append(hints, rebuildingHint)
-	}
-	return strings.Join(append(hints, limit), "; ")
+	return limit
 }

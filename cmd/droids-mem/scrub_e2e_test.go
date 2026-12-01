@@ -1,7 +1,6 @@
 package main_test
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -53,52 +52,9 @@ func TestE2E_ScrubCheckRedactsKnownPatterns(t *testing.T) {
 	}
 }
 
-// TestE2E_ScrubTestSuitePasses runs `scrub --test` end-to-end. The embedded
-// fixture corpus must be in the binary and every case must pass; non-zero
-// exit signals a regression in the engine.
-func TestE2E_ScrubTestSuitePasses(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "mem.db")
-
-	out := cli(t, dbPath, nil, "scrub", "--test")
-
-	var rep struct {
-		Total          int `json:"total"`
-		Passed         int `json:"passed"`
-		Failed         int `json:"failed"`
-		PatternVersion int `json:"pattern_version"`
-		Cases          []struct {
-			Name     string `json:"name"`
-			Category string `json:"category"`
-			Pass     bool   `json:"pass"`
-			Diff     string `json:"diff,omitempty"`
-		} `json:"cases"`
-	}
-	if err := json.Unmarshal(out, &rep); err != nil {
-		t.Fatalf("parse: %v\nraw: %s", err, out)
-	}
-
-	if rep.Total == 0 {
-		t.Fatal("expected at least one corpus case")
-	}
-	if rep.Failed != 0 {
-		for _, c := range rep.Cases {
-			if !c.Pass {
-				t.Errorf("case %s/%s failed: %s", c.Category, c.Name, c.Diff)
-			}
-		}
-	}
-}
-
-// TestE2E_ScrubUsageErrors verifies the mutually-exclusive flag guard. Both
-// "neither given" and "both given" should exit ExitUsage without touching
-// the embedded corpus.
+// TestE2E_ScrubUsageErrors verifies that scrub without --check is a usage error.
 func TestE2E_ScrubUsageErrors(t *testing.T) {
-	dir := t.TempDir()
-	dbPath := filepath.Join(dir, "mem.db")
-
-	cli(t, dbPath, []int{2}, "scrub")
-	cli(t, dbPath, []int{2}, "scrub", "--check", "/tmp/whatever", "--test")
+	cli(t, filepath.Join(t.TempDir(), "mem.db"), []int{2}, "scrub")
 }
 
 // TestE2E_DoctorScrubStats covers the doctor --scrub-stats path: seed two

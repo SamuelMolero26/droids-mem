@@ -30,7 +30,7 @@ func (i listItem) Description() string {
 func itemsFromList(resp *store.ListResponse) []list.Item {
 	out := make([]list.Item, 0, len(resp.Memories))
 	for _, m := range resp.Memories {
-		out = append(out, listItem{id: m.ID, kind: m.Kind, title: m.Title, taskType: m.TaskType, createdAt: m.CreatedAt, shared: m.Scope == "shared"})
+		out = append(out, listItem{id: m.ID, kind: m.Kind, title: displayText(m.Title), taskType: m.TaskType, createdAt: m.CreatedAt, shared: m.Scope == "shared"})
 	}
 	return out
 }
@@ -38,7 +38,7 @@ func itemsFromList(resp *store.ListResponse) []list.Item {
 func itemsFromSearch(resp *store.SearchResponse) []list.Item {
 	out := make([]list.Item, 0, len(resp.Results))
 	for _, r := range resp.Results {
-		out = append(out, listItem{id: r.ID, kind: r.Kind, title: r.Title, taskType: r.TaskType, createdAt: r.CreatedAt})
+		out = append(out, listItem{id: r.ID, kind: r.Kind, title: displayText(r.Title), taskType: r.TaskType, createdAt: r.CreatedAt})
 	}
 	return out
 }

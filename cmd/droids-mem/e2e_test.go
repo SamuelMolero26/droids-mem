@@ -20,7 +20,10 @@ func TestMain(m *testing.M) {
 	defer os.RemoveAll(tmp)
 
 	binaryPath = filepath.Join(tmp, "droids-mem")
-	if out, err := exec.Command("go", "build", "-o", binaryPath, ".").CombinedOutput(); err != nil {
+	if bin := os.Getenv("DROIDS_MEM_E2E_BIN"); bin != "" {
+		// Release staging points this at the artifact that will be published.
+		binaryPath = bin
+	} else if out, err := exec.Command("go", "build", "-o", binaryPath, ".").CombinedOutput(); err != nil {
 		panic("build failed: " + string(out))
 	}
 

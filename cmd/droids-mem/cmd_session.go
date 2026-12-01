@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -114,31 +115,6 @@ func newSessionPullCmd(a *app) *cobra.Command {
 // filtering trims to relevancePullLimit.
 const maxRelevanceCandidates = 10
 
-// pullTuningRecord is one line of the threshold-tuning dataset (ADR-0026) for
-// the relevance floor. kept means the hit passed the floor (overlap >= floor) —
-// the floor decision alone, independent of the per-session injected-once dedupe.
-// One record per candidate evaluated, rejected ones included: their overlaps
-// are half the distribution the floor is tuned against.
-type pullTuningRecord struct {
-	Ev      string  `json:"ev"`
-	Ts      int64   `json:"ts"`
-	Floor   float64 `json:"floor"`
-	Hit     string  `json:"hit"`
-	Overlap float64 `json:"overlap"`
-	Kept    bool    `json:"kept"`
-}
-
-func logPullOutcome(floor float64, hit string, overlap float64, kept bool) {
-	state.AppendTuningLog(pullTuningRecord{
-		Ev:      "pull",
-		Ts:      time.Now().Unix(),
-		Floor:   floor,
-		Hit:     hit,
-		Overlap: overlap,
-		Kept:    kept,
-	})
-}
-
 // relevancePull runs the relevance-gated recall (ADR-0016 pt 8): search the
 // prompt, keep hits whose prompt-token overlap meets the floor, drop ones
 // already injected this session, cap to relevancePullLimit, and record the
@@ -156,10 +132,7 @@ func relevancePull(ctx context.Context, s *store.Store, ccID, query string, floo
 		if len(picked) >= relevancePullLimit {
 			break
 		}
-		overlap := store.TokenOverlap(query, r.Title+" "+r.Learned)
-		passed := overlap >= floor
-		logPullOutcome(floor, r.ID, overlap, passed)
-		if !passed || injected[r.ID] { // weaker than floor, or already shown
+		if store.TokenOverlap(query, r.Title+" "+r.Learned) < floor || injected[r.ID] { // weaker than floor, or already shown
 			continue
 		}
 		picked = append(picked, r)
@@ -216,7 +189,7 @@ func newSessionStageCmd() *cobra.Command {
 			if kind == "" {
 				kind = "session_summary"
 			}
-			if err := state.StageSummary(ccID, state.StagedSummary{
+			req := store.SaveRequest{
 				SessionID: sessionID,
 				TaskType:  taskType,
 				Kind:      kind,
@@ -224,6 +197,23 @@ func newSessionStageCmd() *cobra.Command {
 				What:      what,
 				Learned:   learned,
 				Tags:      tags,
+			}
+			prepared, err := store.PrepareSaveRequest(req)
+			if err != nil {
+				if ve, ok := errors.AsType[*store.ValidationError](err); ok {
+					failValidation(ve, "shorten the staged summary")
+				}
+				writeError("stage_failed", err.Error(), true)
+				exitWith(ExitError)
+			}
+			if err := state.StageSummary(ccID, state.StagedSummary{
+				SessionID: prepared.SessionID,
+				TaskType:  prepared.TaskType,
+				Kind:      prepared.Kind,
+				Title:     prepared.Title,
+				What:      prepared.What,
+				Learned:   prepared.Learned,
+				Tags:      prepared.Tags,
 			}); err != nil {
 				writeError("stage_failed", err.Error(), true)
 				exitWith(ExitError)
@@ -300,13 +290,11 @@ func newSessionFlushCmd(a *app) *cobra.Command {
 				return err
 			}
 			res := flushSession(cmd.Context(), s, ccID)
-			// SessionEnd always clears: a passing flush persisted the summary; a
-			// failing one means the Run was low-value, so discard the sentinels.
-			_ = state.ClearSession(ccID)
 			if res.err != nil {
 				writeError("flush_failed", res.err.Error(), true)
 				exitWith(ExitError)
 			}
+			_ = state.ClearSession(ccID)
 			writeJSON(res.json())
 			return nil
 		},
@@ -354,6 +342,9 @@ func recoverOrphans(ctx context.Context, s *store.Store) (recovered, swept []str
 			continue
 		}
 		res := flushSession(ctx, s, id)
+		if res.err != nil {
+			continue
+		}
 		_ = state.ClearSession(id)
 		if res.flushed {
 			recovered = append(recovered, id)
@@ -386,7 +377,8 @@ func (r flushResult) json() map[string]any {
 
 // flushSession applies the intake gate and, if it passes, saves the staged
 // summary as an origin='auto' session_summary (ADR-0016). It does NOT clear the
-// sentinels — callers decide that (SessionEnd always clears; recovery clears).
+// sentinels — callers clear only after a non-error outcome so a rejected or
+// transiently failed save remains recoverable.
 func flushSession(ctx context.Context, s *store.Store, ccID string) flushResult {
 	staged, err := state.ReadStaged(ccID)
 	if err != nil {

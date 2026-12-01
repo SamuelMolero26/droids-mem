@@ -20,9 +20,6 @@ jobs:
     name: Test (Go ${{ matrix.go }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: .
     permissions:
       contents: read
     strategy:
@@ -55,7 +52,12 @@ jobs:
           git diff --exit-code go.mod go.sum
 
       - name: Build
-        run: go build -tags "grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_javascript,grammar_subset_python" ./cmd/droids-mem
+        run: go build -tags "grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_javascript,grammar_subset_python,grammar_subset_swift" ./cmd/droids-mem
+
+      # Release binaries embed only the grammar subset; prove Swift parses on
+      # Linux under exactly those tags, not just in the untagged suite below.
+      - name: Swift under release grammar tags
+        run: go test -tags "grammar_subset,grammar_subset_typescript,grammar_subset_tsx,grammar_subset_javascript,grammar_subset_python,grammar_subset_swift" -run Swift ./internal/graph
 
       - name: Run tests
         run: go test -v -race -shuffle=on -coverprofile=coverage.out ./...
@@ -72,9 +74,6 @@ jobs:
     name: Lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: .
     permissions:
       contents: read
     steps:
@@ -102,9 +101,6 @@ jobs:
     name: Security Scan
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: .
     permissions:
       contents: read
       security-events: write
@@ -139,6 +135,28 @@ jobs:
           sarif_file: gosec-results.sarif
           category: gosec
 
+  zizmor:
+    name: Workflow Audit (zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fork PRs get a read-only security-events token, so the SARIF upload
+      # could only fail there; fall back to plain output, which fails the job
+      # on findings instead.
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
+        with:
+          version: 1.31.1
+          advanced-security: ${{ github.event.pull_request.head.repo.fork != true }}
+
   dependency-review:
     name: Dependency Review
     runs-on: ubuntu-latest
@@ -161,9 +179,6 @@ jobs:
     name: CodeQL Analysis
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: .
     permissions:
       contents: read
       security-events: write

@@ -1,5 +1,6 @@
 # Compiled binary
 /droids-mem
+/.build/
 *.exe
 
 *.test
