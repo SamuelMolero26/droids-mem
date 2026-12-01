@@ -4,6 +4,9 @@ name: Fuzz
 on:
   schedule:
     - cron: "17 6 * * *"
+  # Schedules fire only once this file is on main; a push needs it only on develop.
+  push:
+    branches: [develop]
   workflow_dispatch:
   pull_request:
     paths:
