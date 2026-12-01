@@ -48,8 +48,10 @@ func indexedExtensions() []string {
 // tests. That is the bump line exactly: the stored graph became wrong, not
 // merely incomplete. Generation 10 merges repeated Python qnames into one row
 // and indexes TS type aliases and Python module-level bindings: a generation-9
-// graph holds duplicate rows that dead-end graph_symbol.
-const indexerGen = "10"
+// graph holds duplicate rows that dead-end graph_symbol. Generation 11 is the
+// gotreesitter 0.56 parser: an older graph holds Swift members stored without
+// their enclosing type, and the sources themselves have not changed.
+const indexerGen = "11"
 
 // stampGen derives the stamp's generation prefix from the things that change
 // what a cached graph MEANS: the schema its rows were written under, the file
