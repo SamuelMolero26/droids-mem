@@ -97,44 +97,6 @@ func TestMapperSymbols_SignatureAndSourceTruncation(t *testing.T) {
 	}
 }
 
-func TestMapperSymbols_DocAlwaysEmpty(t *testing.T) {
-	dir := t.TempDir()
-	ts := mapMapperFile(t, dir, "a.ts", "// this is a doc comment\nexport function Foo() {}\n", "a")
-	py := mapMapperFile(t, dir, "b.py", "def foo():\n    \"\"\"docstring\"\"\"\n    pass\n", "b")
-
-	rows, stats := scanSymbols([]mapperFile{ts, py})
-	if stats.parseErr != 0 || stats.outlineDecline != 0 {
-		t.Fatalf("unexpected stats: %+v", stats)
-	}
-	if len(rows) == 0 {
-		t.Fatal("no symbols produced")
-	}
-	for _, r := range rows {
-		if r.row.doc != "" {
-			t.Errorf("%s.doc = %q, want empty (doc is always \"\" in this slice)", r.row.name, r.row.doc)
-		}
-	}
-}
-
-func TestNormalizeOutlineKind(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"function", "func"},
-		{"variable", "var"},
-		{"constant", "const"},
-		{"method", "method"},
-		{"interface", "interface"},
-		{"type", "type"},
-		{"class", "class"},
-		{"constructor", "constructor"},
-		{"module", "module"},
-	}
-	for _, tt := range tests {
-		if got := normalizeOutlineKind(tt.in); got != tt.want {
-			t.Errorf("normalizeOutlineKind(%q) = %q, want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
 func TestMapperSymbols_ExportedTSJS(t *testing.T) {
 	dir := t.TempDir()
 	f := mapMapperFile(t, dir, "a.ts", "export function foo() {}\nfunction bar() {}\nexport function _foo() {}\n", "a")

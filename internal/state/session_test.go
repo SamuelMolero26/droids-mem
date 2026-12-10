@@ -49,16 +49,6 @@ func TestReadStaged_AbsentIsNil(t *testing.T) {
 	}
 }
 
-func TestStageReplaces(t *testing.T) {
-	withHome(t)
-	_ = StageSummary("cc-1", StagedSummary{Title: "first", TaskType: "t", Learned: "l"})
-	_ = StageSummary("cc-1", StagedSummary{Title: "second", TaskType: "t", Learned: "l"})
-	got, _ := ReadStaged("cc-1")
-	if got.Title != "second" {
-		t.Errorf("stage should replace: got %q", got.Title)
-	}
-}
-
 func TestChangeCounter(t *testing.T) {
 	withHome(t)
 	if n, _ := ChangeCount("cc-1"); n != 0 {

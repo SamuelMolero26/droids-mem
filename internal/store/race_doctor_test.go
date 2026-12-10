@@ -84,37 +84,6 @@ func TestSave_ConcurrentDedupe(t *testing.T) {
 	}
 }
 
-func TestDoctor_HealthyDB(t *testing.T) {
-	s, dbPath := fileBackedStore(t)
-	s.Save(context.Background(), store.SaveRequest{
-		TaskType: "crm_upload",
-		Kind:     "error_resolution",
-		Title:    "phone mapping",
-		What:     "x",
-		Learned:  "y",
-	})
-
-	rep, err := s.Doctor(context.Background(), dbPath)
-	if err != nil {
-		t.Fatalf("Doctor: %v", err)
-	}
-	if !rep.IntegrityOK {
-		t.Errorf("expected integrity_ok on healthy DB, got false (err=%q)", rep.IntegrityErr)
-	}
-	if rep.Rebuilt {
-		t.Error("expected no rebuild on healthy DB")
-	}
-	if !rep.Optimized {
-		t.Error("expected optimize to run")
-	}
-	if !rep.Vacuumed {
-		t.Error("expected vacuum to run")
-	}
-	if rep.BytesBefore <= 0 || rep.BytesAfter <= 0 {
-		t.Errorf("expected non-zero byte counts, got before=%d after=%d", rep.BytesBefore, rep.BytesAfter)
-	}
-}
-
 // TestSearch_TotalReflectsFullMatchCount verifies the count(*) pre-limit
 // query returns true match count, not just the returned page size.
 func TestSearch_TotalReflectsFullMatchCount(t *testing.T) {

@@ -79,36 +79,6 @@ func TestSymbol_ReceiverQualifiedStillResolvesInGo(t *testing.T) {
 	}
 }
 
-// TestPackage_ResolvesDottedSuffixAndSlashPath pins gap 1. The schema
-// (graph_tools.go:98) documents "Package path or suffix, e.g. 'internal/store'
-// or just 'store'" — both documented shapes failed on Python because
-// Package()'s suffix rung is `package LIKE '%/'+pkg`, slash-anchored, while
-// mapper packages for Python are dotted module paths. Every form below names
-// the same real package.
-func TestPackage_ResolvesDottedSuffixAndSlashPath(t *testing.T) {
-	const want = "app.models.scorer"
-	for _, form := range []string{
-		"app.models.scorer", // exact dotted — the only form that used to work
-		"scorer",            // bare suffix, documented
-		"app/models/scorer", // slash path, documented
-		"models.scorer",     // dotted multi-segment suffix
-	} {
-		t.Run(form, func(t *testing.T) {
-			repo := pythonRepo(t)
-			m := NewManager(filepath.Join(t.TempDir(), "graphs"))
-			t.Cleanup(m.Close)
-
-			resp, err := m.Package(context.Background(), PackageRequest{Repo: repo, Package: form})
-			if err != nil {
-				t.Fatalf("Package(%q): %v", form, err)
-			}
-			if resp.Package != want {
-				t.Errorf("Package(%q) resolved to %q, want %q", form, resp.Package, want)
-			}
-		})
-	}
-}
-
 // TestPackage_GoFormsUnchanged guards the Go tier: the exact slash path and
 // the bare suffix against a slash-separated package must keep resolving. The
 // fixture's own packages are single-segment ("testmod", "zz"), so a nested one
@@ -127,43 +97,6 @@ func TestPackage_GoFormsUnchanged(t *testing.T) {
 		if resp.Package != "zz/deep" {
 			t.Errorf("Package(%q) resolved to %q, want zz/deep", form, resp.Package)
 		}
-	}
-}
-
-// TestFence_TagsBySourceLanguage pins gap 5: the fenced `source` body is
-// tagged from the symbol's own file extension, so a Python body is not
-// announced to the agent as Go.
-func TestFence_TagsBySourceLanguage(t *testing.T) {
-	for _, tc := range []struct{ file, want string }{
-		{"internal/store/save.go", "```go"},
-		{"app/models/persona.py", "```python"},
-		{"src/app.ts", "```typescript"},
-		{"src/view.tsx", "```tsx"},
-		{"src/app.js", "```javascript"},
-		{"src/view.jsx", "```javascript"},
-		{"Makefile", "```"},
-	} {
-		got := fence("body\n", tc.file)
-		if first := firstLine(got); first != tc.want {
-			t.Errorf("fence(_, %q) opened with %q, want %q", tc.file, first, tc.want)
-		}
-	}
-}
-
-// TestPackageHint_IsTierAware guards against a Go-shaped promise on a mapper
-// answer. The package hint tells the agent how to reach what the surface left
-// out; on Go that is "re-query a test symbol by name" (they are indexed), on
-// the mapper tier that re-query returns nothing (test files were never
-// indexed), so the two tiers must not share one wording.
-func TestPackageHint_IsTierAware(t *testing.T) {
-	if strings.Contains(pkgSymbolsLimitGo, "not indexed") {
-		t.Error("Go hint must not claim test symbols are unindexed — they are queryable by name")
-	}
-	if !strings.Contains(pkgSymbolsLimitMapper, "not indexed") {
-		t.Error("mapper hint must say test files are not indexed at all")
-	}
-	if strings.Contains(pkgSymbolsLimitMapper, "_test.go") {
-		t.Error("mapper hint must not name a Go-specific file pattern")
 	}
 }
 

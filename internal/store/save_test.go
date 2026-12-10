@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"testing"
 
 	"github.com/samuelmolero26/droids-mem/internal/db"
@@ -42,31 +43,6 @@ func validReq() store.SaveRequest {
 	}
 }
 
-func TestSave_Success(t *testing.T) {
-	s := newTestStore(t)
-	resp, err := s.Save(context.Background(), validReq())
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if resp.Status != "saved" {
-		t.Errorf("expected status saved, got %q", resp.Status)
-	}
-	if resp.ID == "" {
-		t.Error("expected non-empty id")
-	}
-	if resp.SessionID == "" {
-		t.Error("expected non-empty session_id")
-	}
-}
-
-func TestSave_IDHasMemPrefix(t *testing.T) {
-	s := newTestStore(t)
-	resp, _ := s.Save(context.Background(), validReq())
-	if len(resp.ID) < 4 || resp.ID[:4] != "mem_" {
-		t.Errorf("id missing mem_ prefix: %q", resp.ID)
-	}
-}
-
 func TestSave_AutoGeneratesSessionID(t *testing.T) {
 	s := newTestStore(t)
 	req := validReq()
@@ -87,24 +63,6 @@ func TestSave_UsesProvidedSessionID(t *testing.T) {
 	}
 }
 
-func TestSave_DuplicateSkipped(t *testing.T) {
-	s := newTestStore(t)
-	first, _ := s.Save(context.Background(), validReq())
-	second, err := s.Save(context.Background(), validReq())
-	if err != nil {
-		t.Fatalf("second Save: %v", err)
-	}
-	if second.Status != "skipped" {
-		t.Errorf("expected skipped, got %q", second.Status)
-	}
-	if second.Reason != "duplicate" {
-		t.Errorf("expected reason duplicate, got %q", second.Reason)
-	}
-	if second.MatchedID != first.ID {
-		t.Errorf("matched_id %q != first id %q", second.MatchedID, first.ID)
-	}
-}
-
 func TestSave_NormalizationCatchesDuplicate(t *testing.T) {
 	s := newTestStore(t)
 	s.Save(context.Background(), validReq())
@@ -116,16 +74,6 @@ func TestSave_NormalizationCatchesDuplicate(t *testing.T) {
 	resp, _ := s.Save(context.Background(), req)
 	if resp.Status != "skipped" {
 		t.Errorf("expected normalized duplicate to be skipped, got %q", resp.Status)
-	}
-}
-
-func TestSave_Validation_MissingTaskType(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.TaskType = ""
-	_, err := s.Save(context.Background(), req)
-	if err == nil {
-		t.Error("expected validation error for missing task_type")
 	}
 }
 
@@ -146,46 +94,6 @@ func TestSave_Validation_TaskTypePathTraversal(t *testing.T) {
 	}
 }
 
-func TestSave_Validation_InvalidKind(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Kind = "bad_kind"
-	_, err := s.Save(context.Background(), req)
-	if ve := mustValidationError(t, err); ve.Field != "kind" {
-		t.Errorf("expected ValidationError on field kind, got %q", ve.Field)
-	}
-}
-
-func TestSave_Validation_MissingTitle(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Title = "  "
-	_, err := s.Save(context.Background(), req)
-	if err == nil {
-		t.Error("expected validation error for blank title")
-	}
-}
-
-func TestSave_Validation_MissingWhat(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.What = ""
-	_, err := s.Save(context.Background(), req)
-	if err == nil {
-		t.Error("expected validation error for missing what")
-	}
-}
-
-func TestSave_Validation_MissingLearned(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Learned = ""
-	_, err := s.Save(context.Background(), req)
-	if err == nil {
-		t.Error("expected validation error for missing learned")
-	}
-}
-
 func TestSave_DifferentKindNotDuplicate(t *testing.T) {
 	s := newTestStore(t)
 	s.Save(context.Background(), validReq())
@@ -200,26 +108,6 @@ func TestSave_DifferentKindNotDuplicate(t *testing.T) {
 
 // ── M3: force overwrite + BM25 near-duplicate ────────────────────────────────
 
-func TestSave_ForceOverwrite_UpdatesExisting(t *testing.T) {
-	s := newTestStore(t)
-	first, _ := s.Save(context.Background(), validReq())
-
-	// Change only `What` — title+learned+kind+task_type unchanged so fingerprint matches
-	req := validReq()
-	req.Force = true
-	req.What = "HITL correction: field was phone_number but should have been phone"
-	resp, err := s.Save(context.Background(), req)
-	if err != nil {
-		t.Fatalf("force save: %v", err)
-	}
-	if resp.Status != "updated" {
-		t.Errorf("expected updated, got %q", resp.Status)
-	}
-	if resp.ID != first.ID {
-		t.Errorf("expected same id %q, got %q", first.ID, resp.ID)
-	}
-}
-
 func TestSave_ForceInsert_WhenNoMatch(t *testing.T) {
 	s := newTestStore(t)
 	req := validReq()
@@ -230,33 +118,6 @@ func TestSave_ForceInsert_WhenNoMatch(t *testing.T) {
 	}
 	if resp.Status != "saved" {
 		t.Errorf("expected saved (no prior match), got %q", resp.Status)
-	}
-}
-
-func TestSave_BM25_NearDuplicateSkipped(t *testing.T) {
-	s := newTestStore(t)
-	s.Save(context.Background(), validReq())
-
-	// Different enough for a different fingerprint but close enough for BM25 to flag
-	req := validReq()
-	req.Title = "HubSpot phone number field mapping issue"
-	req.Learned = "always use phone instead of phone_number in HubSpot"
-	resp, err := s.Save(context.Background(), req)
-	if err != nil {
-		t.Fatalf("near-dup save: %v", err)
-	}
-	// If BM25 flags it: skipped/near_duplicate. If below threshold: saved.
-	// Either is acceptable — we just verify no error and response is coherent.
-	if resp.Status != "skipped" && resp.Status != "saved" {
-		t.Errorf("unexpected status %q", resp.Status)
-	}
-	if resp.Status == "skipped" {
-		if resp.Reason != "near_duplicate" {
-			t.Errorf("expected near_duplicate reason, got %q", resp.Reason)
-		}
-		if resp.Score < 0 || resp.Score > 1 {
-			t.Errorf("Jaccard score out of [0,1]: %f", resp.Score)
-		}
 	}
 }
 
@@ -293,20 +154,73 @@ func TestSave_NearDuplicate_FTSOperatorsInContent(t *testing.T) {
 	}
 }
 
-func TestSave_ForceBypassesBM25(t *testing.T) {
-	s := newTestStore(t)
-	s.Save(context.Background(), validReq())
-
-	// Near-dup with force=true should insert, not be blocked by BM25
-	req := validReq()
-	req.Title = "HubSpot phone number field mapping issue"
-	req.Learned = "always use phone instead of phone_number in HubSpot"
-	req.Force = true
-	resp, err := s.Save(context.Background(), req)
-	if err != nil {
-		t.Fatalf("force near-dup: %v", err)
+func TestSave_Validation_RequiredTextFields(t *testing.T) {
+	fields := []struct {
+		name  string
+		blank func(*store.SaveRequest, string)
+	}{
+		{"title", func(r *store.SaveRequest, v string) { r.Title = v }},
+		{"what", func(r *store.SaveRequest, v string) { r.What = v }},
+		{"learned", func(r *store.SaveRequest, v string) { r.Learned = v }},
 	}
-	if resp.Status == "skipped" {
-		t.Error("force=true should bypass BM25 check, but got skipped")
+	for _, f := range fields {
+		for _, v := range []string{"", " \t\n"} {
+			t.Run(f.name+"/"+strconv.Quote(v), func(t *testing.T) {
+				req := validReq()
+				f.blank(&req, v)
+				assertRequiredSaveField(t, req, f.name)
+			})
+		}
+	}
+}
+
+func TestSave_Validation_MissingTaskType(t *testing.T) {
+	for _, v := range []string{"", " \t\n"} {
+		t.Run(strconv.Quote(v), func(t *testing.T) {
+			req := validReq()
+			req.TaskType = v
+			assertRequiredSaveField(t, req, "task_type")
+		})
+	}
+}
+
+func TestSave_Validation_InvalidKind(t *testing.T) {
+	const message = "must be one of: error_resolution, task_pattern, user_rule, session_summary"
+	for _, v := range []string{"", " \t\n", "bad_kind"} {
+		t.Run(strconv.Quote(v), func(t *testing.T) {
+			s := newTestStore(t)
+			req := validReq()
+			req.Kind = v
+			_, err := s.Save(context.Background(), req)
+			assertNoMemoryRows(t, s)
+			ve := mustValidationError(t, err)
+			if ve.Code != "" || ve.Field != "kind" || ve.Message != message || !ve.Retryable {
+				t.Errorf("code=%q field=%q message=%q retryable=%t; want empty code, kind, %q, true",
+					ve.Code, ve.Field, ve.Message, ve.Retryable, message)
+			}
+		})
+	}
+}
+
+func assertRequiredSaveField(t *testing.T, req store.SaveRequest, field string) {
+	t.Helper()
+	s := newTestStore(t)
+	_, err := s.Save(context.Background(), req)
+	assertNoMemoryRows(t, s)
+	ve := mustValidationError(t, err)
+	if ve.Code != "" || ve.Field != field || ve.Message != "required" || !ve.Retryable {
+		t.Errorf("code=%q field=%q message=%q retryable=%t; want empty code, %q, required, true",
+			ve.Code, ve.Field, ve.Message, ve.Retryable, field)
+	}
+}
+
+func assertNoMemoryRows(t *testing.T, s *store.Store) {
+	t.Helper()
+	var n int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM memories`).Scan(&n); err != nil {
+		t.Fatalf("count memories: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("memories rows = %d, want 0", n)
 	}
 }

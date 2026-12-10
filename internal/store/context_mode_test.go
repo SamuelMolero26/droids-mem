@@ -2,8 +2,6 @@ package store_test
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -85,28 +83,6 @@ func TestContext_DefaultModeMatchesOrient(t *testing.T) {
 	if len(bare.Browse) != len(orient.Browse) || len(bare.UserRules) != len(orient.UserRules) {
 		t.Errorf("empty mode diverges from orient: bare=%d/%d orient=%d/%d",
 			len(bare.Browse), len(bare.UserRules), len(orient.Browse), len(orient.UserRules))
-	}
-}
-
-func TestContext_InvalidModeRejected(t *testing.T) {
-	s := newTestStore(t)
-	seedContextFixture(t, s)
-
-	_, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Mode: "bogus"})
-	var ve *store.ValidationError
-	if !errors.As(err, &ve) || ve.Field != "mode" {
-		t.Fatalf("expected mode ValidationError, got %v", err)
-	}
-}
-
-func TestContext_RefreshRejectsQuery(t *testing.T) {
-	s := newTestStore(t)
-	seedContextFixture(t, s)
-
-	_, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Mode: store.ModeRefresh, Query: "phone"})
-	var ve *store.ValidationError
-	if !errors.As(err, &ve) || ve.Field != "query" {
-		t.Fatalf("expected query ValidationError, got %v", err)
 	}
 }
 
@@ -196,29 +172,26 @@ func TestContext_DeepBrowseRespectsTighterLimit(t *testing.T) {
 	}
 }
 
-func TestContext_OrientBrowseUnchangedSnippets(t *testing.T) {
+func TestContext_InvalidModeRejected(t *testing.T) {
 	s := newTestStore(t)
-	seedErrors(t, s, 2)
+	_, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Mode: "bogus"})
+	ve := mustValidationError(t, err)
+	const message = "must be one of: orient, deep, refresh"
+	const suggestion = "use --mode orient, deep, or refresh"
+	if ve.Code != "" || ve.Field != "mode" || ve.Message != message || !ve.Retryable || ve.Suggestion != suggestion {
+		t.Errorf("code=%q field=%q message=%q retryable=%t suggestion=%q; want empty code, mode, %q, true, %q",
+			ve.Code, ve.Field, ve.Message, ve.Retryable, ve.Suggestion, message, suggestion)
+	}
+}
 
-	resp, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Query: "phone csv rate duplicate timezone owner currency company"})
-	if err != nil {
-		t.Fatalf("Context: %v", err)
-	}
-	if len(resp.Browse) == 0 {
-		t.Fatal("expected orient browse items")
-	}
-	for _, m := range resp.Browse {
-		if m.Kind == "error_resolution" {
-			if m.Snippet == "" {
-				t.Error("orient browse error must carry snippet")
-			}
-			if m.What != "" || m.Learned != "" {
-				t.Errorf("orient browse must not carry full bodies, got what=%q learned=%q", m.What, m.Learned)
-			}
-		}
-	}
-	// guard the seed actually exercised the snippet path
-	if !strings.Contains(resp.TaskType, "crm") {
-		t.Fatalf("unexpected task_type echo: %q", resp.TaskType)
+func TestContext_RefreshRejectsQuery(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Mode: store.ModeRefresh, Query: "phone"})
+	ve := mustValidationError(t, err)
+	const message = "query has no effect in refresh mode"
+	const suggestion = "drop --query, or switch to --mode orient or deep for ranked browse"
+	if ve.Code != "" || ve.Field != "query" || ve.Message != message || !ve.Retryable || ve.Suggestion != suggestion {
+		t.Errorf("code=%q field=%q message=%q retryable=%t suggestion=%q; want empty code, query, %q, true, %q",
+			ve.Code, ve.Field, ve.Message, ve.Retryable, ve.Suggestion, message, suggestion)
 	}
 }

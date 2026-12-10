@@ -306,10 +306,8 @@ func TestServeE2E_Handshake(t *testing.T) {
 	}
 }
 
-// TestServeE2E_SaveRoundTrip drives one save path end to end: mem_context
-// mints a session that mem_save reuses, an omitted scope persists as the
-// 'personal' default the schema advertises (#210 — agents trust the
-// description), and an identical re-save is skipped as a duplicate.
+// TestServeE2E_SaveRoundTrip covers the HTTP memory tool contract from context
+// and save through search, get, and corpus, including a rejected save.
 func TestServeE2E_SaveRoundTrip(t *testing.T) {
 	s := startServer(t)
 	defer s.stop()
@@ -344,19 +342,56 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 	if first["session_id"] != minted {
 		t.Fatalf("save returned session_id=%v, want %s", first["session_id"], minted)
 	}
-	if id, _ := first["id"].(string); !strings.HasPrefix(id, "mem_") {
+	id, _ := first["id"].(string)
+	if !strings.HasPrefix(id, "mem_") {
 		t.Fatalf("expected memory id with mem_ prefix, got %q", id)
-	}
-	if got := s.callTool(t, sid, "mem_get", map[string]any{"id": first["id"]}); got["scope"] != "personal" {
-		t.Fatalf("omitted scope persisted as %v, want personal", got["scope"])
 	}
 
 	second := s.callTool(t, sid, "mem_save", args)
 	if second["status"] != "skipped" || second["reason"] != "duplicate" {
 		t.Fatalf("re-save status=%v reason=%v, want skipped/duplicate", second["status"], second["reason"])
 	}
-	if second["matched_id"] != first["id"] {
-		t.Fatalf("matched_id=%v, want %v", second["matched_id"], first["id"])
+	if second["matched_id"] != id {
+		t.Fatalf("matched_id=%v, want %s", second["matched_id"], id)
+	}
+
+	// The title is present and correctly typed, so this reaches Store.Save.
+	isErr, text := s.callToolRaw(t, sid, "mem_save",
+		`{"kind":"task_pattern","title":"   ","what":"rejected input","learned":"should never persist","task_type":"smoke"}`)
+	var rejected struct {
+		Error     string `json:"error"`
+		Field     string `json:"field"`
+		Message   string `json:"message"`
+		Retryable bool   `json:"retryable"`
+	}
+	mustParseJSON(t, []byte(text), &rejected)
+	if !isErr || rejected.Error != "validation_error" || rejected.Field != "title" ||
+		rejected.Message != "required" || !rejected.Retryable {
+		t.Errorf("blank title: isError=%t, body=%s; want retryable validation_error on title with message %q", isErr, text, "required")
+	}
+
+	corpus := s.callTool(t, sid, "mem_corpus", map[string]any{})
+	if corpus["total"] != float64(1) {
+		t.Errorf("corpus after rejected save = %v, want exactly the one saved memory", corpus)
+	}
+
+	search := s.callTool(t, sid, "mem_search", map[string]any{"query": "smoke", "task_type": "smoke"})
+	results, _ := search["results"].([]any)
+	if search["total"] != float64(1) || len(results) != 1 {
+		t.Fatalf("search = %v, want one matching memory", search)
+	}
+	match, _ := results[0].(map[string]any)
+	if match["id"] != id || match["learned_preview"] != args["learned"] {
+		t.Fatalf("search result = %v, want ID %s and preview %q", match, id, args["learned"])
+	}
+
+	got := s.callTool(t, sid, "mem_get", map[string]any{"id": match["id"]})
+	if got["id"] != id || got["scope"] != "personal" ||
+		got["title"] != args["title"] || got["what"] != args["what"] || got["learned"] != args["learned"] {
+		t.Fatalf("get = %v, want the saved memory %s with personal scope and full body", got, id)
+	}
+	if _, ok := got["help"]; ok {
+		t.Errorf("get unexpectedly includes help: %v", got)
 	}
 }
 

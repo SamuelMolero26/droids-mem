@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestUIGuard(t *testing.T) {
 	}
 }
 
-// uiFixture indexes a tiny TS repo with a six-deep call chain a→b→c→d→e→f and
+// uiFixture indexes a tiny TS repo with a six-deep call chain and
 // mounts the viewer on a fresh mux.
 func uiFixture(t *testing.T) (mux *http.ServeMux, token, repo string) {
 	t.Helper()
@@ -123,8 +124,8 @@ func uiFixture(t *testing.T) (mux *http.ServeMux, token, repo string) {
 export function e() { return f(); }
 export function d() { return e(); }
 export function c() { return d(); }
-export function b() { return c(); }
-export function a() { return b(); }
+export function stepChain() { return c(); }
+export function a() { return stepChain(); }
 `
 	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o750); err != nil {
 		t.Fatal(err)
@@ -175,18 +176,47 @@ func TestUIAPI(t *testing.T) {
 		{"shell is public", "/ui/", "", http.StatusOK},
 		{"no key", "/api/graph/overview", "", http.StatusUnauthorized},
 		{"key for another repo", "/api/graph/overview", UIKey(token, t.TempDir(), time.Now().Add(time.Hour)), http.StatusNotFound},
-		{"package", "/api/graph/package?package=" + url.QueryEscape(ov.Packages[0].Name), key, http.StatusOK},
 		{"package missing param", "/api/graph/package", key, http.StatusBadRequest},
-		{"search", "/api/graph/search?q=chain", key, http.StatusOK},
 		{"search too short", "/api/graph/search?q=a", key, http.StatusBadRequest},
-		{"entrypoints", "/api/graph/entrypoints", key, http.StatusOK},
-		{"symbol", "/api/graph/symbol?symbol=f", key, http.StatusOK},
 		{"symbol bad direction", "/api/graph/symbol?symbol=f&direction=sideways", key, http.StatusBadRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if rec := uiGet(t, mux, tc.path, tc.key); rec.Code != tc.want {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.want, rec.Body)
+			}
+		})
+	}
+
+	type symbolStub struct {
+		QName string `json:"qname"`
+	}
+	for _, tc := range []struct {
+		name, path, symbol string
+		count              int // zero leaves the number of search matches unspecified
+	}{
+		{"package", "package?package=" + url.QueryEscape(ov.Packages[0].Name), "src/chain:f", 6},
+		{"search", "search?q=stepChain", "src/chain:stepChain", 0},
+		{"entrypoints", "entrypoints", "src/chain:a", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := uiGet(t, mux, "/api/graph/"+tc.path, key)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+			}
+			var resp struct {
+				Symbols []symbolStub `json:"symbols"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decode %s: %v", rec.Body, err)
+			}
+			if tc.count > 0 && len(resp.Symbols) != tc.count {
+				t.Errorf("got %d symbols, want %d", len(resp.Symbols), tc.count)
+			}
+			if !slices.ContainsFunc(resp.Symbols, func(s symbolStub) bool {
+				return s.QName == tc.symbol
+			}) {
+				t.Errorf("symbols = %v, missing %q", resp.Symbols, tc.symbol)
 			}
 		})
 	}

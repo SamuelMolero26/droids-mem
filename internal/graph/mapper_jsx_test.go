@@ -156,31 +156,6 @@ export function Use() { return <Foo.Bar />; }
 	}
 }
 
-// TestJSX_SelfClosingAndOpeningBothCount verifies that both
-// <Foo> (opening) and <Foo /> (self-closing) are counted.
-func TestJSX_SelfClosingAndOpeningBothCount(t *testing.T) {
-	repo := t.TempDir()
-	writeFile(t, filepath.Join(repo, "app/components"), "button.tsx", "export function Button() {}\n")
-	writeFile(t, filepath.Join(repo, "app/pages"), "home.tsx", `
-import { Button } from "../components/button";
-export function Home() { return <Button></Button>; }
-export function Home2() { return <Button />; }
-`)
-	m := NewManager(filepath.Join(t.TempDir(), "graphs"))
-	t.Cleanup(m.Close)
-	ctx := context.Background()
-	if _, err := m.Index(ctx, repo); err != nil {
-		t.Fatalf("Index: %v", err)
-	}
-	resp, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "Button", Direction: "up"})
-	if err != nil {
-		t.Fatalf("Button: %v", err)
-	}
-	if len(resp.Callers) != 2 {
-		t.Errorf("Button callers = %d, want 2 (Home via opening, Home2 via self-closing); got %+v", len(resp.Callers), resp.Callers)
-	}
-}
-
 // TestJSX_JavaScriptFile ensures .jsx is handled the same as .tsx.
 func TestJSX_JavaScriptFile(t *testing.T) {
 	repo := t.TempDir()

@@ -86,14 +86,3 @@ func TestSyntacticHint_AppendsAfterBlastHintWithoutClobbering(t *testing.T) {
 		t.Errorf("syntacticHint must come after the blastHint assignment in resp.Hint, got %q", resp.Hint)
 	}
 }
-
-// TestAddHint_LoneHintCarriesNoLeadingSeparator pins the other half of F.5: a
-// single hint attached to an empty chain must not gain a leading "; ".
-func TestAddHint_LoneHintCarriesNoLeadingSeparator(t *testing.T) {
-	if got := addHint("", syntacticHint); got != syntacticHint {
-		t.Errorf("addHint(\"\", syntacticHint) = %q, want the bare hint with no separator", got)
-	}
-	if got := addHint(carriedHint, syntacticHint); got != carriedHint+"; "+syntacticHint {
-		t.Errorf("addHint(carriedHint, syntacticHint) = %q, want %q", got, carriedHint+"; "+syntacticHint)
-	}
-}

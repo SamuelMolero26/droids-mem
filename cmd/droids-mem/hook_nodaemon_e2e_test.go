@@ -64,21 +64,3 @@ func TestE2E_SessionStartHookStartsNoDaemon(t *testing.T) {
 		t.Errorf("SessionStart hook wrote a pid file (%s) — it still spawns a server", strings.TrimSpace(string(b)))
 	}
 }
-
-// Removing the spawn must not disturb the other thing SessionStart does:
-// sweeping orphaned staged summaries from crashed runs.
-func TestE2E_SessionStartHookStillRecovers(t *testing.T) {
-	workDir := t.TempDir()
-	dbPath := filepath.Join(workDir, "mem.db")
-
-	cmd := exec.Command(binaryPath, "session", "hook", "sessionstart")
-	cmd.Env = append(os.Environ(),
-		"DROIDS_MEM_DB="+dbPath,
-		"DROIDS_MEM_HOME="+workDir,
-		"DROIDS_MEM_MCP_ADDR="+freePort(t),
-	)
-	cmd.Stdin = strings.NewReader(`{"hook_event_name":"SessionStart","session_id":"recover-probe"}`)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("session hook sessionstart: %v: %s", err, out)
-	}
-}

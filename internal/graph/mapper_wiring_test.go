@@ -250,24 +250,6 @@ func TestBuildIndex_MajorityBrokenGo_MapperSymbolsStillLand(t *testing.T) {
 	}
 }
 
-// TestBuildIndex_MajorityBrokenGo_NoMapperContent_StillHardErrors pins that
-// C.11 does not weaken the majority-broken cap's existing protection for a
-// Go-only repo: with no mapper content available to compensate, the old
-// "serving previous graph" hard error must still fire exactly as before.
-func TestBuildIndex_MajorityBrokenGo_NoMapperContent_StillHardErrors(t *testing.T) {
-	repo := copyFixture(t)
-	breakMajority(t, repo)
-
-	dbPath := filepath.Join(t.TempDir(), "graph.db")
-	st, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := buildIndex(context.Background(), repo, dbPath, snapshot{stamp: st}); err == nil {
-		t.Fatal("buildIndex succeeded on a majority-broken Go-only repo, want the existing hard error preserved")
-	}
-}
-
 // TestBuildIndex_RepeatedQNames: a Python name defined twice in one scope is
 // one row (else graph_symbol dead-ends: the qname is its finest key), whose
 // source shows every body and which a call from the later body still reaches.

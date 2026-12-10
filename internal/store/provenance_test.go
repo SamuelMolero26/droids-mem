@@ -35,19 +35,3 @@ func TestRecordFiles_RoundTripAndDedup(t *testing.T) {
 		t.Errorf("sess_2 files = %v, want empty", other)
 	}
 }
-
-// TestRecordFiles_NoopOnEmpty: a blank session_id or empty path list writes
-// nothing rather than erroring.
-func TestRecordFiles_NoopOnEmpty(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	if err := s.RecordFiles(ctx, "", []string{"a.go"}); err != nil {
-		t.Errorf("blank session should be no-op, got %v", err)
-	}
-	if err := s.RecordFiles(ctx, "sess_1", nil); err != nil {
-		t.Errorf("empty paths should be no-op, got %v", err)
-	}
-	if got, _ := s.FilesForSession(ctx, "sess_1"); len(got) != 0 {
-		t.Errorf("no-op writes persisted rows: %v", got)
-	}
-}

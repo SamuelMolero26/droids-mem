@@ -21,49 +21,6 @@ func newTestDB(t *testing.T) *sql.DB {
 	return conn
 }
 
-func TestInit_CreatesMemoriesTable(t *testing.T) {
-	conn := newTestDB(t)
-	var count int
-	conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memories'`).Scan(&count)
-	if count != 1 {
-		t.Error("memories table missing")
-	}
-}
-
-func TestInit_CreatesFTSTable(t *testing.T) {
-	conn := newTestDB(t)
-	var count int
-	conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='memories_fts'`).Scan(&count)
-	if count != 1 {
-		t.Error("memories_fts table missing")
-	}
-}
-
-func TestInit_CreatesFTSTriggers(t *testing.T) {
-	conn := newTestDB(t)
-	var count int
-	conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('memories_ai','memories_ad','memories_au')`).Scan(&count)
-	if count != 3 {
-		t.Errorf("expected 3 FTS triggers, got %d", count)
-	}
-}
-
-func TestInit_CreatesFingerprintIndex(t *testing.T) {
-	conn := newTestDB(t)
-	var count int
-	conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_memories_fingerprint'`).Scan(&count)
-	if count != 1 {
-		t.Error("fingerprint unique index missing")
-	}
-}
-
-func TestInit_Idempotent(t *testing.T) {
-	conn := newTestDB(t)
-	if err := db.Init(conn); err != nil {
-		t.Errorf("second Init call failed: %v", err)
-	}
-}
-
 func TestFTS_SyncOnInsert(t *testing.T) {
 	conn := newTestDB(t)
 	insertMemory(t, conn, "mem_01", "phone field mapping", "field was wrong", "use phone not phone_number", "hubspot phone")

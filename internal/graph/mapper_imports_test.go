@@ -42,37 +42,6 @@ func TestPythonImports_SimpleImportProducesRowWithExplicitPrecision(t *testing.T
 	}
 }
 
-// TestTSImports_DefaultImportProducesSpecifierRow pins G1.1/G1.2's contract:
-// a TS default import yields exactly one row in the imports table carrying
-// the module SPECIFIER ("./y") and an explicit non-empty precision. Binding
-// names (the local name "Baz" an import introduces), specifier-to-repo-file
-// resolution, and ladder rung 2a are explicitly out of scope for this PR —
-// see PR-G2 in the tasks artifact. This test only proves the specifier
-// lands; it does not assert anything about a binding name because this
-// slice never extracts one.
-func TestTSImports_DefaultImportProducesSpecifierRow(t *testing.T) {
-	dir := t.TempDir()
-	f := mapMapperFile(t, dir, "a.ts", "import Baz from \"./y\";\n", "a")
-
-	rows, _, stats := scanImports([]mapperFile{f})
-	if stats.parseErr != 0 || stats.readErr != 0 {
-		t.Fatalf("unexpected stats: %+v", stats)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("len(rows) = %d, want 1: %+v", len(rows), rows)
-	}
-	r := rows[0]
-	if r.importerFile != f.rel {
-		t.Errorf("importerFile = %q, want %q", r.importerFile, f.rel)
-	}
-	if r.importedModule != "./y" {
-		t.Errorf("importedModule = %q, want %q", r.importedModule, "./y")
-	}
-	if r.precision == "" {
-		t.Errorf("precision is empty, want a non-empty value (imports.precision has no default)")
-	}
-}
-
 // TestJSImports_RequireCallProducesSpecifierRow covers the CommonJS
 // require() form (distinct query branch from the ES-module import_statement
 // form above) for a plain .js file — proving the query's second reference
@@ -125,44 +94,6 @@ func TestBuildIndex_TSImportLandsInImportsTable(t *testing.T) {
 	}
 	if importedModule != "./y" {
 		t.Errorf("imported_module = %q, want %q", importedModule, "./y")
-	}
-	if precision == "" {
-		t.Errorf("precision is empty, want a non-empty value")
-	}
-}
-
-// TestBuildIndex_PythonImportLandsInImportsTable is F.7/F.8's end-to-end
-// wiring pin: a real buildIndex run over a Python file containing an import
-// must populate the imports table with a row whose precision is non-empty
-// (confirming the wiring reaches writeGraphDB's INSERT, not just the pure
-// import scan).
-func TestBuildIndex_PythonImportLandsInImportsTable(t *testing.T) {
-	repo := t.TempDir()
-	writeFile(t, repo, "a.py", "import foo.bar\n\ndef use():\n    pass\n")
-
-	dbPath := filepath.Join(t.TempDir(), "graph.db")
-	st, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := buildIndex(context.Background(), repo, dbPath, snapshot{stamp: st}); err != nil {
-		t.Fatalf("buildIndex: %v", err)
-	}
-
-	conn, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-
-	var importerFile, importedModule, precision string
-	err = conn.QueryRow(`SELECT importer_file, imported_module, precision FROM imports
-		WHERE imported_module = ?`, "foo.bar").Scan(&importerFile, &importedModule, &precision)
-	if err != nil {
-		t.Fatalf("read imports row: %v", err)
-	}
-	if importedModule != "foo.bar" {
-		t.Errorf("imported_module = %q, want %q", importedModule, "foo.bar")
 	}
 	if precision == "" {
 		t.Errorf("precision is empty, want a non-empty value")

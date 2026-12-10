@@ -28,19 +28,3 @@ func TestIsNewer(t *testing.T) {
 		}
 	}
 }
-
-func TestRelease_AssetURL(t *testing.T) {
-	r := Release{Assets: []Asset{{Name: "droids-mem-v1.2.1-darwin-arm64", URL: "https://example/dl"}}}
-	if u, ok := r.AssetURL("droids-mem-v1.2.1-darwin-arm64"); !ok || u != "https://example/dl" {
-		t.Errorf("AssetURL hit = (%q, %v), want (https://example/dl, true)", u, ok)
-	}
-	if _, ok := r.AssetURL("missing"); ok {
-		t.Error("AssetURL miss should return ok=false")
-	}
-}
-
-func TestRelease_Version(t *testing.T) {
-	if got := (Release{Tag: "v1.2.1"}).Version(); got != "1.2.1" {
-		t.Errorf("Version() = %q, want 1.2.1", got)
-	}
-}

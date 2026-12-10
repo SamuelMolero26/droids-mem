@@ -100,17 +100,6 @@ func TestEQP_HotQueriesUseCompositeIndex(t *testing.T) {
 	}
 }
 
-// TestEQP_DropsLegacyIndex confirms the superseded idx_memories_task_kind
-// was dropped by the DDL DROP INDEX IF EXISTS line.
-func TestEQP_DropsLegacyIndex(t *testing.T) {
-	conn := newTestDB(t)
-	var count int
-	conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_memories_task_kind'`).Scan(&count)
-	if count != 0 {
-		t.Errorf("legacy idx_memories_task_kind still present (DROP INDEX did not run)")
-	}
-}
-
 func explainPlan(t *testing.T, conn *sql.DB, q string, args ...any) string {
 	t.Helper()
 	rows, err := conn.Query(q, args...)

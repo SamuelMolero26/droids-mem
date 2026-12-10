@@ -46,14 +46,6 @@ func TestE2E_DryRunDoesNotPersist(t *testing.T) {
 	}
 }
 
-func TestE2E_TaskTypeCapRejected(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "mem.db")
-
-	cli(t, dbPath, []int{2}, "save",
-		"--task-type", strings.Repeat("x", 65), "--kind", "task_pattern",
-		"--title", "t", "--what", "w", "--learned", "l")
-}
-
 func TestE2E_ScopeFlag(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "mem.db")
 
@@ -78,7 +70,9 @@ func TestE2E_ScopeFlag(t *testing.T) {
 // internal/store/save.go sets Retryable: true on its required-field
 // validators — the CLI must not silently report the opposite.
 func TestE2E_SaveMissingTitleIsRetryable(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "mem.db")
+	dir := t.TempDir()
+	t.Setenv("DROIDS_MEM_HOME", dir)
+	dbPath := filepath.Join(dir, "mem.db")
 
 	_, stderr, code := runBinary(t, dbPath, "save",
 		"--task-type", "crm_upload", "--kind", "task_pattern",
@@ -87,8 +81,10 @@ func TestE2E_SaveMissingTitleIsRetryable(t *testing.T) {
 		t.Fatalf("missing --title exit = %d, want 2 (stderr: %s)", code, stderr)
 	}
 	var env struct {
-		Field     string `json:"field"`
-		Retryable bool   `json:"retryable"`
+		Code       string `json:"code"`
+		Field      string `json:"field"`
+		Retryable  bool   `json:"retryable"`
+		Suggestion string `json:"suggestion"`
 	}
 	mustParseJSON(t, []byte(stderr), &env)
 	if env.Field != "title" {
@@ -97,32 +93,15 @@ func TestE2E_SaveMissingTitleIsRetryable(t *testing.T) {
 	if !env.Retryable {
 		t.Fatalf("retryable = false, want true — store.Save sets Retryable: true for a missing --title (stderr: %s)", stderr)
 	}
+	if env.Code != "validation_failed" || env.Suggestion != "check --title value" {
+		t.Errorf("fallback code/suggestion = %q/%q, want validation_failed/check --title value", env.Code, env.Suggestion)
+	}
 }
 
-// The store's own Code/Suggestion win; unset ones fall back to the command's.
-func TestE2E_ValidationErrorCodeAndSuggestion(t *testing.T) {
+func TestE2E_TaskTypeCapRejected(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "mem.db")
-	for _, tc := range []struct {
-		name                     string
-		args                     []string
-		wantCode, wantSuggestion string
-	}{
-		{"store fields win", []string{"prune"}, "prune_unfiltered", "pass --id, or at least one of --kind, --task-type, --older-than-days"},
-		{"fallback", []string{"save", "--task-type", "t", "--kind", "task_pattern", "--title", " ", "--what", "w", "--learned", "l"}, "validation_failed", "check --title value"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, stderr, code := runBinary(t, dbPath, tc.args...)
-			if code != 2 {
-				t.Fatalf("exit = %d, want 2 (stderr: %s)", code, stderr)
-			}
-			var env struct {
-				Code       string `json:"code"`
-				Suggestion string `json:"suggestion"`
-			}
-			mustParseJSON(t, []byte(stderr), &env)
-			if env.Code != tc.wantCode || env.Suggestion != tc.wantSuggestion {
-				t.Errorf("got (%q, %q), want (%q, %q)", env.Code, env.Suggestion, tc.wantCode, tc.wantSuggestion)
-			}
-		})
-	}
+
+	cli(t, dbPath, []int{2}, "save",
+		"--task-type", strings.Repeat("x", 65), "--kind", "task_pattern",
+		"--title", "t", "--what", "w", "--learned", "l")
 }

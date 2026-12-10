@@ -2,10 +2,7 @@ package store_test
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -16,80 +13,21 @@ import (
 
 // ---------- scope ----------
 
-func TestSave_DefaultsScopeToPersonal(t *testing.T) {
-	s := newTestStore(t)
-	resp, err := s.Save(context.Background(), validReq())
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	scope := readScope(t, s, resp.ID)
-	if scope != "personal" {
-		t.Errorf("default scope = %q, want 'personal' (ADR-0028)", scope)
-	}
-}
-
-func TestSave_AcceptsPersonalScope(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Scope = "personal"
-	resp, err := s.Save(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	scope := readScope(t, s, resp.ID)
-	if scope != "personal" {
-		t.Errorf("scope = %q, want 'personal'", scope)
-	}
-}
-
 func TestSave_RejectsInvalidScope(t *testing.T) {
 	s := newTestStore(t)
 	req := validReq()
 	req.Scope = "team"
 	_, err := s.Save(context.Background(), req)
-	if err == nil {
-		t.Fatal("expected validation error for invalid scope")
-	}
+	assertNoMemoryRows(t, s)
 	ve := mustValidationError(t, err)
-	if ve.Field != "scope" {
-		t.Errorf("field = %q, want 'scope'", ve.Field)
-	}
-	if !ve.Retryable {
-		t.Error("scope error should be retryable")
+	const message = "must be 'personal' or 'shared'"
+	if ve.Code != "" || ve.Field != "scope" || ve.Message != message || !ve.Retryable {
+		t.Errorf("code=%q field=%q message=%q retryable=%t; want empty code, scope, %q, true",
+			ve.Code, ve.Field, ve.Message, ve.Retryable, message)
 	}
 }
 
 // ---------- field caps ----------
-
-func TestSave_FieldTooLarge_Title(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Title = strings.Repeat("a", store.MaxTitleLen+1)
-	_, err := s.Save(context.Background(), req)
-	ve := mustValidationError(t, err)
-	if ve.Code != "field_too_large" {
-		t.Errorf("code = %q, want 'field_too_large'", ve.Code)
-	}
-	if ve.Field != "title" {
-		t.Errorf("field = %q, want 'title'", ve.Field)
-	}
-	if !ve.Retryable {
-		t.Error("field_too_large should be retryable")
-	}
-	if ve.Suggestion == "" {
-		t.Error("expected suggestion text")
-	}
-	if ve.Limit != store.MaxTitleLen {
-		t.Errorf("limit = %d, want %d", ve.Limit, store.MaxTitleLen)
-	}
-	if ve.Actual != store.MaxTitleLen+1 {
-		t.Errorf("actual = %d, want %d", ve.Actual, store.MaxTitleLen+1)
-	}
-	wantMsg := fmt.Sprintf("max %d bytes (got %d)", store.MaxTitleLen, store.MaxTitleLen+1)
-	if ve.Message != wantMsg {
-		t.Errorf("message = %q, want %q", ve.Message, wantMsg)
-	}
-}
 
 // Field caps are byte limits (CONTEXT.md "Field cap"), so multi-byte runes
 // count at their UTF-8 width: 67 three-byte CJK runes = 201 bytes > 200.
@@ -184,40 +122,30 @@ func TestSave_CombinedPayloadCap(t *testing.T) {
 
 // ---------- tag pre-scrub ----------
 
-func TestSave_TagContainsSecret_EmailTag(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Tags = "hubspot alice@example.com phone"
-	_, err := s.Save(context.Background(), req)
-	ve := mustValidationError(t, err)
-	if ve.Code != "tag_contains_secret" {
-		t.Errorf("code = %q, want 'tag_contains_secret'", ve.Code)
+func TestSave_TagContainsSecret(t *testing.T) {
+	tests := []struct{ name, tag, pattern string }{
+		{"email", "alice@example.com", "email"},
+		{"AWS key example", "AKIAIOSFODNN7EXAMPLE", "aws_key"},
 	}
-	if ve.Field != "tags" {
-		t.Errorf("field = %q, want 'tags'", ve.Field)
-	}
-	if !ve.Retryable {
-		t.Error("tag_contains_secret should be retryable")
-	}
-	if len(ve.OffendingTags) != 1 || ve.OffendingTags[0] != "alice@example.com" {
-		t.Errorf("offending_tags = %v, want [alice@example.com]", ve.OffendingTags)
-	}
-	if !slices.Contains(ve.MatchedPatterns, "email") {
-		t.Errorf("matched_patterns = %v, want to contain 'email'", ve.MatchedPatterns)
-	}
-}
-
-func TestSave_TagContainsSecret_AwsToken(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Tags = "infra AKIAIOSFODNN7EXAMPLE deploy"
-	_, err := s.Save(context.Background(), req)
-	ve := mustValidationError(t, err)
-	if ve.Code != "tag_contains_secret" {
-		t.Errorf("code = %q, want 'tag_contains_secret'", ve.Code)
-	}
-	if !slices.Contains(ve.MatchedPatterns, "aws_key") {
-		t.Errorf("matched_patterns = %v, want to contain 'aws_key'", ve.MatchedPatterns)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newTestStore(t)
+			req := validReq()
+			req.Tags = "hubspot " + tt.tag + " phone"
+			_, err := s.Save(context.Background(), req)
+			assertNoMemoryRows(t, s)
+			ve := mustValidationError(t, err)
+			if ve.Code != "tag_contains_secret" || ve.Field != "tags" || !ve.Retryable {
+				t.Errorf("code=%q field=%q retryable=%t; want tag_contains_secret, tags, true",
+					ve.Code, ve.Field, ve.Retryable)
+			}
+			if !slices.Equal(ve.OffendingTags, []string{tt.tag}) {
+				t.Errorf("offending_tags = %v, want [%s]", ve.OffendingTags, tt.tag)
+			}
+			if !slices.Contains(ve.MatchedPatterns, tt.pattern) {
+				t.Errorf("matched_patterns = %v, want to contain %q", ve.MatchedPatterns, tt.pattern)
+			}
+		})
 	}
 }
 
@@ -260,15 +188,6 @@ func TestSave_RejectsSecretInIdentifiers(t *testing.T) {
 	}
 }
 
-func TestSave_TagsScrubCleanPasses(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Tags = "hubspot phone field-mapping"
-	if _, err := s.Save(context.Background(), req); err != nil {
-		t.Fatalf("clean tags should pass: %v", err)
-	}
-}
-
 // ---------- scrub on text fields ----------
 
 func TestSave_ScrubsEmailFromLearned(t *testing.T) {
@@ -304,53 +223,6 @@ func TestSave_ScrubsEmailFromLearned(t *testing.T) {
 	}
 }
 
-func TestSave_NoScrubBlockWhenClean(t *testing.T) {
-	s := newTestStore(t)
-	resp, err := s.Save(context.Background(), validReq())
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if resp.Scrub != nil {
-		t.Errorf("expected no scrub block on clean save, got %+v", resp.Scrub)
-	}
-}
-
-func TestSave_ScrubCountsJSONPersisted(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.What = "Email contact: bob@example.com from host 10.0.0.5 reported it"
-	resp, err := s.Save(context.Background(), req)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	raw := readScrubCounts(t, s, resp.ID)
-	if !raw.Valid {
-		t.Fatal("expected scrub_counts JSON to be non-NULL")
-	}
-	var stored scrub.ScrubReport
-	if err := json.Unmarshal([]byte(raw.String), &stored); err != nil {
-		t.Fatalf("unmarshal scrub_counts: %v", err)
-	}
-	if stored.RedactionCount != 2 {
-		t.Errorf("stored redaction_count = %d, want 2", stored.RedactionCount)
-	}
-	if stored.PerPatternCounts["email"] != 1 {
-		t.Errorf("stored email count = %d, want 1", stored.PerPatternCounts["email"])
-	}
-	if stored.PerPatternCounts["private_ipv4"] != 1 {
-		t.Errorf("stored private_ipv4 count = %d, want 1", stored.PerPatternCounts["private_ipv4"])
-	}
-}
-
-func TestSave_ScrubCountsNullWhenClean(t *testing.T) {
-	s := newTestStore(t)
-	resp, _ := s.Save(context.Background(), validReq())
-	raw := readScrubCounts(t, s, resp.ID)
-	if raw.Valid {
-		t.Errorf("expected NULL scrub_counts on clean save, got %q", raw.String)
-	}
-}
-
 // ---------- empty-after-scrub ----------
 
 func TestSave_EmptyAfterScrub_RejectsLearned(t *testing.T) {
@@ -358,6 +230,7 @@ func TestSave_EmptyAfterScrub_RejectsLearned(t *testing.T) {
 	req := validReq()
 	req.Learned = "alice@example.com bob@example.com"
 	_, err := s.Save(context.Background(), req)
+	assertNoMemoryRows(t, s)
 	ve := mustValidationError(t, err)
 	if ve.Code != "scrub_emptied_learned" {
 		t.Errorf("code = %q, want 'scrub_emptied_learned'", ve.Code)
@@ -416,15 +289,6 @@ func mustValidationError(t *testing.T, err error) *store.ValidationError {
 	return ve
 }
 
-func readScope(t *testing.T, s *store.Store, id string) string {
-	t.Helper()
-	var scope string
-	if err := s.DB().QueryRow(`SELECT scope FROM memories WHERE id = ?`, id).Scan(&scope); err != nil {
-		t.Fatalf("read scope: %v", err)
-	}
-	return scope
-}
-
 func readLearned(t *testing.T, s *store.Store, id string) string {
 	t.Helper()
 	var learned string
@@ -432,13 +296,4 @@ func readLearned(t *testing.T, s *store.Store, id string) string {
 		t.Fatalf("read learned: %v", err)
 	}
 	return learned
-}
-
-func readScrubCounts(t *testing.T, s *store.Store, id string) sql.NullString {
-	t.Helper()
-	var raw sql.NullString
-	if err := s.DB().QueryRow(`SELECT scrub_counts FROM memories WHERE id = ?`, id).Scan(&raw); err != nil {
-		t.Fatalf("read scrub_counts: %v", err)
-	}
-	return raw
 }

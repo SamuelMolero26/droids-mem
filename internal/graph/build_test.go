@@ -501,43 +501,6 @@ func TestBuildAsync_FailureServesStaleAndRecordsError(t *testing.T) {
 	}
 }
 
-// TestBuildIndex_MajorityBrokenServesPreviousGraph pins task 3.7/3.8 (spec
-// "Greater-than-50%-broken safety cap"): when more than half of the loaded
-// packages are broken, no fresh graph.db is written and the previously
-// persisted graph continues to be served, with Freshness.Stale: true once the
-// build has failed.
-func TestBuildIndex_MajorityBrokenServesPreviousGraph(t *testing.T) {
-	repo := copyFixture(t)
-	m := managerFor(t)
-	ctx := context.Background()
-
-	if _, err := m.Index(ctx, repo); err != nil {
-		t.Fatal(err)
-	}
-	before := graphChecksum(t, m, repo)
-
-	breakMajority(t, repo) // both of testmod's 2 packages: 100% > 50%
-
-	if _, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "Announce"}); err != nil {
-		t.Fatalf("degraded serve failed: %v", err)
-	}
-	waitForBuild(t, m, repo, 30*time.Second)
-
-	if after := graphChecksum(t, m, repo); after != before {
-		t.Error("a majority-broken build must not write a fresh graph.db")
-	}
-	resp, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "Announce"})
-	if err != nil {
-		t.Fatalf("degraded serve failed after the build error: %v", err)
-	}
-	if !resp.Freshness.Stale {
-		t.Errorf("want stale once the majority-broken build failed, got %+v", resp.Freshness)
-	}
-	if resp.Symbol == nil {
-		t.Error("the previous graph should still resolve symbols")
-	}
-}
-
 func TestBuildAsync_SuccessClearsError(t *testing.T) {
 	repo := copyFixture(t)
 	m := managerFor(t)

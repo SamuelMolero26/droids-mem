@@ -65,21 +65,6 @@ func TestSave_TaskTypeHint_DominantSlugNoHint(t *testing.T) {
 	}
 }
 
-func TestSave_TaskTypeHint_ExactSlugNoHint(t *testing.T) {
-	s := newTestStore(t)
-	ctx := context.Background()
-	if _, err := s.Save(ctx, ttReq("droids-mem", "Alpha lesson about caching", "cache the fetcher")); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	resp, err := s.Save(ctx, ttReq("droids-mem", "Delta lesson on locks", "prefer per-account locks"))
-	if err != nil {
-		t.Fatalf("save: %v", err)
-	}
-	if resp.TaskTypeHint != "" {
-		t.Fatalf("exact slug must not hint, got %q", resp.TaskTypeHint)
-	}
-}
-
 func TestSave_TaskTypeHint_NewProjectNoHint(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()

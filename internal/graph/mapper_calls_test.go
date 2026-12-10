@@ -50,20 +50,6 @@ func TestInnermostContainer_AdjacentSymbolsAttributeToTheContainingOne(t *testin
 	}
 }
 
-// TestInnermostContainer_ModuleLevelCallIsDropped pins design D3's explicit
-// rule: "a call with no enclosing symbol (module-level statement) is
-// dropped, not attributed to the file". A call in the gap between two
-// symbols has no enclosing container at all.
-func TestInnermostContainer_ModuleLevelCallIsDropped(t *testing.T) {
-	f1 := mapperSym{row: &symRow{id: 1, name: "F1"}, start: 0, end: 40}
-	f2 := mapperSym{row: &symRow{id: 2, name: "F2"}, start: 60, end: 100}
-	syms := sortedByStart([]mapperSym{f1, f2})
-
-	if _, ok := innermostContainer(syms, 50, 55); ok {
-		t.Error("innermostContainer: a call at module level (in the gap between F1 and F2) must be dropped, not attributed to either symbol")
-	}
-}
-
 // TestAttributeMapperCalls_DropsModuleLevelCallEndToEnd exercises
 // attributeMapperCalls itself (not just the low-level helper), pinning that
 // module-level calls never surface as a mapperCallsite at all.

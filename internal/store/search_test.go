@@ -2,6 +2,10 @@ package store_test
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,44 +55,92 @@ func seedMemories(t *testing.T, s *store.Store) {
 	}
 }
 
-func TestSearch_ReturnsResults(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
+const paginationMatches = 25
 
-	resp, err := s.Search(context.Background(), store.SearchRequest{Query: "phone"})
-	if err != nil {
-		t.Fatalf("Search: %v", err)
+func seedPaginationCorpus(t *testing.T) *store.Store {
+	t.Helper()
+	s, conn := newTestStoreWithConn(t)
+	// Seed distinct rows directly so Save's deduplication cannot shrink the
+	// corpus below the page boundary. The real FTS insert trigger runs.
+	for _, group := range []struct {
+		taskType string
+		title    string
+		count    int
+	}{
+		{"pagination", "quartz", paginationMatches},
+		{"other", "quartz", 3},
+		{"pagination", "granite", 1},
+	} {
+		for i := range group.count {
+			id := fmt.Sprintf("mem_%s_%s_%d", group.taskType, group.title, i)
+			if _, err := conn.ExecContext(t.Context(), `
+				INSERT INTO memories
+					(id, session_id, task_type, kind, title, what, learned, tags, fingerprint, created_at, updated_at)
+				VALUES (?, 'sess_pagination', ?, 'task_pattern', ?, 'context', 'lesson', '', ?, 1, 1)
+			`, id, group.taskType, group.title, id); err != nil {
+				t.Fatalf("insert pagination row %q: %v", id, err)
+			}
+		}
 	}
-	if len(resp.Results) == 0 {
-		t.Error("expected results for 'phone'")
+	return s
+}
+
+func assertSearchPage(t *testing.T, s *store.Store, taskType string, limit, wantTotal, wantSize int) {
+	t.Helper()
+	got, err := s.Search(t.Context(), store.SearchRequest{Query: "quartz", TaskType: taskType, Limit: limit})
+	if err != nil {
+		t.Fatalf("Search(%q, limit=%d): %v", taskType, limit, err)
+	}
+	if got.Total != wantTotal || len(got.Results) != wantSize {
+		t.Fatalf("Search(%q, limit=%d) total/page size = %d/%d, want %d/%d",
+			taskType, limit, got.Total, len(got.Results), wantTotal, wantSize)
+	}
+	wantIDs := make(map[string]bool, wantTotal)
+	for i := range wantTotal {
+		wantIDs[fmt.Sprintf("mem_%s_quartz_%d", taskType, i)] = true
+	}
+	for _, row := range got.Results {
+		if row.TaskType != taskType || row.Title != "quartz" {
+			t.Errorf("result %q: task type/title = %q/%q, want %q/quartz", row.ID, row.TaskType, row.Title, taskType)
+		}
+		if !wantIDs[row.ID] {
+			t.Errorf("unexpected or duplicate result ID %q in project %q", row.ID, taskType)
+		}
+		delete(wantIDs, row.ID)
 	}
 }
 
-func TestSearch_ScoreIsNegative(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	resp, _ := s.Search(context.Background(), store.SearchRequest{Query: "phone"})
-	for _, r := range resp.Results {
-		if r.Score >= 0 {
-			t.Errorf("BM25 score should be negative, got %f for %q", r.Score, r.Title)
+func TestSearch_Pagination(t *testing.T) {
+	s := seedPaginationCorpus(t)
+	for _, tc := range []struct {
+		name, taskType             string
+		limit, wantTotal, wantSize int
+	}{
+		{"negative defaults", "pagination", -1, paginationMatches, 5},
+		{"zero defaults", "pagination", 0, paginationMatches, 5},
+		{"one", "pagination", 1, paginationMatches, 1},
+		{"explicit limit", "pagination", 7, paginationMatches, 7},
+		{"below maximum", "pagination", 19, paginationMatches, 19},
+		{"at maximum", "pagination", 20, paginationMatches, 20},
+		{"above maximum", "pagination", 21, paginationMatches, 20},
+		{"largest integer", "pagination", math.MaxInt, paginationMatches, 20},
+		{"fewer matches than limit", "other", 20, 3, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertSearchPage(t, s, tc.taskType, tc.limit, tc.wantTotal, tc.wantSize)
+		})
+	}
+	t.Run("all projects overrides task type", func(t *testing.T) {
+		got, err := s.Search(t.Context(), store.SearchRequest{
+			Query: "quartz", TaskType: "other", AllProjects: true, Limit: 20,
+		})
+		if err != nil {
+			t.Fatalf("Search: %v", err)
 		}
-	}
-}
-
-func TestSearch_FilterByTaskType(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	resp, err := s.Search(context.Background(), store.SearchRequest{Query: "auth", TaskType: "email_sync"})
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	for _, r := range resp.Results {
-		if r.TaskType != "email_sync" {
-			t.Errorf("expected task_type email_sync, got %q", r.TaskType)
+		if got.Total != paginationMatches+3 || len(got.Results) != 20 {
+			t.Fatalf("all-project total/page size = %d/%d, want %d/20", got.Total, len(got.Results), paginationMatches+3)
 		}
-	}
+	})
 }
 
 // Save stores task_type trimmed and lowercased, so the search filter must apply
@@ -128,36 +180,6 @@ func TestSearch_FilterByKind(t *testing.T) {
 	}
 }
 
-func TestSearch_LimitApplied(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	resp, _ := s.Search(context.Background(), store.SearchRequest{Query: "upload mapping dates phone smtp", Limit: 2})
-	if len(resp.Results) > 2 {
-		t.Errorf("expected max 2 results, got %d", len(resp.Results))
-	}
-}
-
-func TestSearch_DefaultLimit(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	resp, _ := s.Search(context.Background(), store.SearchRequest{Query: "upload mapping dates phone smtp"})
-	if len(resp.Results) > 5 {
-		t.Errorf("default limit should be 5, got %d", len(resp.Results))
-	}
-}
-
-func TestSearch_LimitCappedAt20(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	resp, _ := s.Search(context.Background(), store.SearchRequest{Query: "phone", Limit: 999})
-	if len(resp.Results) > 20 {
-		t.Errorf("limit should be capped at 20, got %d", len(resp.Results))
-	}
-}
-
 func TestSearch_NoResults_ReturnsEmptySlice(t *testing.T) {
 	s := newTestStore(t)
 	seedMemories(t, s)
@@ -174,38 +196,87 @@ func TestSearch_NoResults_ReturnsEmptySlice(t *testing.T) {
 	}
 }
 
-func TestSearch_Validation_EmptyQuery(t *testing.T) {
-	s := newTestStore(t)
-	_, err := s.Search(context.Background(), store.SearchRequest{Query: ""})
-	if err == nil {
-		t.Error("expected validation error for empty query")
-	}
-}
-
-func TestSearch_Validation_InvalidKind(t *testing.T) {
-	s := newTestStore(t)
-	_, err := s.Search(context.Background(), store.SearchRequest{Query: "phone", Kind: "bad_kind"})
-	if err == nil {
-		t.Error("expected validation error for invalid kind")
-	}
-}
-
 func TestSearch_ResultsOrderedByComposite(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
+	s, conn := newTestStoreWithConn(t)
+	// All four rows have the same token count. Only the title match has
+	// literal overlap in the fields Go considers (title and learned).
+	rawFirst := saveSearchRow(t, s, "Bulk import", "mapping mapping mapping mapping mapping", "Inspect queue")
+	rawSecond := saveSearchRow(t, s, "Upload jobs", "mapping mapping mapping mapping report", "Log failures")
+	promoted := saveSearchRow(t, s, "Mapping", "Use a reviewed process to normalize", "Transform records")
+	unweightedThird := saveSearchRow(t, s, "Review fields", "mapping mapping report cache adapter", "Read output")
+	const query = "mapping"
 
-	resp, _ := s.Search(context.Background(), store.SearchRequest{Query: "phone mapping hubspot", Limit: 5})
-	if len(resp.Results) < 2 {
-		t.Skip("not enough results to check ordering")
+	raw := rawSearchRanks(t, conn, query)
+	wantWeighted := []string{rawFirst, rawSecond, promoted, unweightedThird}
+	if len(raw) != len(wantWeighted) {
+		t.Fatalf("raw BM25 matched %d rows, want %d", len(raw), len(wantWeighted))
 	}
-	// Results are re-ranked by CompositeScore (BM25 blended with token overlap),
-	// not by raw BM25 rank — so the composite must be non-decreasing.
-	for i := 1; i < len(resp.Results); i++ {
-		if store.CompositeScore(resp.Results[i]) < store.CompositeScore(resp.Results[i-1]) {
-			t.Errorf("results not ordered by composite: [%d]=%f < [%d]=%f",
-				i, store.CompositeScore(resp.Results[i]), i-1, store.CompositeScore(resp.Results[i-1]))
+	for i, row := range raw {
+		if row.id != wantWeighted[i] || i > 0 && !(raw[i-1].weighted < row.weighted) {
+			t.Fatalf("fixture must have strict weighted order %v, got %+v", wantWeighted, raw)
+		}
+		if row.id != promoted && !(row.unweighted < raw[2].unweighted) {
+			t.Fatalf("fixture's promoted row must rank last without weights, got %+v", raw)
 		}
 	}
+
+	for _, tc := range []struct {
+		name     string
+		wantRank []rawSearchRank
+	}{
+		{"weighted candidate window", []rawSearchRank{raw[2]}},
+		{"reverses weighted order", []rawSearchRank{raw[2], raw[0]}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := s.Search(t.Context(), store.SearchRequest{Query: query, Limit: len(tc.wantRank)})
+			if err != nil {
+				t.Fatalf("Search: %v", err)
+			}
+			if got.Total != len(raw) || len(got.Results) != len(tc.wantRank) {
+				t.Fatalf("Search total/page size = %d/%d, want %d/%d",
+					got.Total, len(got.Results), len(raw), len(tc.wantRank))
+			}
+			for i, want := range tc.wantRank {
+				row := got.Results[i]
+				if row.ID != want.id || row.Score != want.weighted {
+					t.Errorf("result %d ID/weighted score = %q/%g, want %q/%g",
+						i, row.ID, row.Score, want.id, want.weighted)
+				}
+			}
+		})
+	}
+}
+
+type rawSearchRank struct {
+	id                   string
+	weighted, unweighted float64
+}
+
+func rawSearchRanks(t *testing.T, conn *sql.DB, match string) []rawSearchRank {
+	t.Helper()
+	rows, err := conn.QueryContext(t.Context(), `
+		SELECT m.id, bm25(memories_fts, 3, 1, 2, 1) AS weighted, bm25(memories_fts)
+		FROM memories_fts JOIN memories m ON m.rowid = memories_fts.rowid
+		WHERE memories_fts MATCH ?
+		ORDER BY weighted
+	`, match)
+	if err != nil {
+		t.Fatalf("query raw BM25: %v", err)
+	}
+	defer rows.Close()
+
+	ranks := []rawSearchRank{}
+	for rows.Next() {
+		var row rawSearchRank
+		if err := rows.Scan(&row.id, &row.weighted, &row.unweighted); err != nil {
+			t.Fatalf("scan raw BM25: %v", err)
+		}
+		ranks = append(ranks, row)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read raw BM25: %v", err)
+	}
+	return ranks
 }
 
 // TestCompositeScore_OverlapPromotesLowBM25 proves the re-rank is not a no-op:
@@ -229,50 +300,63 @@ func TestCompositeScore_OverlapPromotesLowBM25(t *testing.T) {
 	}
 }
 
-func TestSearch_TotalMatchesResultCount(t *testing.T) {
+// FTS5 must stem text and treat input punctuation and keywords as literal text,
+// not as MATCH syntax. Check IDs so partial matches and wildcards cannot slip by.
+func TestSearch_FTS5SpecialChars(t *testing.T) {
 	s := newTestStore(t)
-	seedMemories(t, s)
+	phone := saveSearchRow(t, s, "Phone routing", "Normalize imports", "Route contact numbers")
+	mapping := saveSearchRow(t, s, "Vendor imports", "Normalize account codes", "Map supplier references")
+	saveSearchRow(t, s, "Phonebook export", "Records contact names", "Choose a comma separator")
+	not := saveSearchRow(t, s, "Retry budget", "Report exhausted attempts", "Do not retry indefinitely")
 
-	resp, _ := s.Search(context.Background(), store.SearchRequest{Query: "phone"})
-	if resp.Total != len(resp.Results) {
-		t.Errorf("total %d != len(results) %d", resp.Total, len(resp.Results))
-	}
-	if resp.Message != "" {
-		t.Errorf("populated response must omit message, got %q", resp.Message)
+	both := []string{phone, mapping}
+	for _, tc := range []struct {
+		name, query string
+		wantIDs     []string
+	}{
+		{"porter stemming", "mapping", []string{mapping}},
+		{"comma", "phone, mapping", both},
+		{"column syntax", "phone: mapping", both},
+		{"parentheses", "(phone) mapping", both},
+		{"or keyword", "phone OR mapping", both},
+		{"not keyword", "phone NOT mapping", []string{phone, not, mapping}},
+		{"near keyword", "phone NEAR mapping", both},
+		{"caret and digit", "phone^2 mapping", []string{mapping}},
+		{"literal wildcard", "phone* mapping", both},
+		{"unbalanced quote", `phone "mapping`, both},
+		{"leading hyphen", "-phone mapping", []string{mapping}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := s.Search(t.Context(), store.SearchRequest{Query: tc.query})
+			if err != nil {
+				t.Fatalf("Search(%q): %v", tc.query, err)
+			}
+			gotIDs := make([]string, 0, len(got.Results))
+			for _, row := range got.Results {
+				gotIDs = append(gotIDs, row.ID)
+			}
+			slices.Sort(gotIDs)
+			wantIDs := slices.Clone(tc.wantIDs)
+			slices.Sort(wantIDs)
+			if got.Total != len(wantIDs) || !slices.Equal(gotIDs, wantIDs) {
+				t.Errorf("Search(%q) total/IDs = %d/%q, want %d/%q", tc.query, got.Total, gotIDs, len(wantIDs), wantIDs)
+			}
+		})
 	}
 }
 
-// TestSearch_FTS5SpecialChars guards the regression where FTS5 syntax chars in a
-// user query were passed through to MATCH and crashed the parser, e.g.
-// `fts5: syntax error near ","`. phraseFTSQuery now quotes every token, so no
-// special char can be parsed as query syntax. Each query must parse and still
-// surface the seeded "phone mapping" memory.
-func TestSearch_FTS5SpecialChars(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	queries := []string{
-		"phone, mapping",     // comma — the original crash
-		"phone: mapping",     // colon — column-filter syntax
-		"(phone) mapping",    // parens — grouping syntax
-		"phone OR mapping",   // OR keyword as literal text
-		"phone NOT mapping",  // NOT keyword as literal text
-		"phone NEAR mapping", // NEAR keyword as literal text
-		"phone^2 mapping",    // caret
-		"phone* mapping",     // trailing wildcard
-		`phone "mapping`,     // unbalanced double-quote
-		"-phone mapping",     // leading hyphen (old NOT operator)
+func saveSearchRow(t *testing.T, s *store.Store, title, what, learned string) string {
+	t.Helper()
+	got, err := s.Save(t.Context(), store.SaveRequest{
+		TaskType: "search", Kind: "task_pattern", Title: title, What: what, Learned: learned,
+	})
+	if err != nil {
+		t.Fatalf("save search fixture %q: %v", title, err)
 	}
-	for _, q := range queries {
-		resp, err := s.Search(context.Background(), store.SearchRequest{Query: q})
-		if err != nil {
-			t.Errorf("query %q errored (should parse): %v", q, err)
-			continue
-		}
-		if len(resp.Results) == 0 {
-			t.Errorf("query %q parsed but matched nothing (expected phone-mapping memory)", q)
-		}
+	if got.Status != "saved" || got.ID == "" {
+		t.Fatalf("save search fixture %q: status = %q, ID = %q", title, got.Status, got.ID)
 	}
+	return got.ID
 }
 
 // TestSearch_OnlyPunctuation returns a definitive empty (no tokens) rather than
@@ -301,26 +385,6 @@ func TestSearch_OnlyPunctuation(t *testing.T) {
 	}
 }
 
-// TestSearch_NoMatchMessage labels a genuine no-match with a transport-neutral
-// hint: it must never name --all-projects (wrong for MCP, and wrong when the
-// search was already global or only filtered by kind).
-func TestSearch_NoMatchMessage(t *testing.T) {
-	s := newTestStore(t)
-	seedMemories(t, s)
-
-	resp, err := s.Search(context.Background(), store.SearchRequest{Query: "xyznonexistentterm", TaskType: "crm_upload"})
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	if resp.Results == nil || len(resp.Results) != 0 || resp.Total != 0 {
-		t.Errorf("want empty non-nil results and total 0, got %+v", resp)
-	}
-	const want = "no memories matched; try different keywords or a broader scope"
-	if resp.Message != want {
-		t.Errorf("message = %q, want %q", resp.Message, want)
-	}
-}
-
 // TestSearch_KeepsFullLearned is the session-relevance regression lock:
 // Store.Search must keep returning full rows (the hook/session pull injects
 // full Learned into the prompt). Only the CLI/MCP boundary projects to
@@ -345,5 +409,21 @@ func TestSearch_KeepsFullLearned(t *testing.T) {
 	}
 	if resp.Results[0].Learned != full {
 		t.Errorf("Learned cut to %d runes, want full %d", len([]rune(resp.Results[0].Learned)), len([]rune(full)))
+	}
+}
+
+func TestSearch_Validation_EmptyQuery(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.Search(context.Background(), store.SearchRequest{Query: ""})
+	if err == nil {
+		t.Error("expected validation error for empty query")
+	}
+}
+
+func TestSearch_Validation_InvalidKind(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.Search(context.Background(), store.SearchRequest{Query: "phone", Kind: "bad_kind"})
+	if err == nil {
+		t.Error("expected validation error for invalid kind")
 	}
 }

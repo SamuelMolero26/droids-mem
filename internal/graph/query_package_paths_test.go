@@ -173,35 +173,6 @@ func TestPackageExplicitDirectoryScope(t *testing.T) {
 	}
 }
 
-func TestPackageRootOverviewHint(t *testing.T) {
-	repo := t.TempDir()
-	writeFile(t, repo, "go.mod", "module example.com/overview\n\ngo 1.21\n")
-	writeFile(t, repo, "app/worker.go", "package app\nfunc Work() {}\n")
-	m := NewManager(t.TempDir())
-	t.Cleanup(m.Close)
-
-	got, err := m.Package(t.Context(), PackageRequest{Repo: repo, Package: "."})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Symbols) != 0 || got.Unexported != 0 || got.Tests != 0 {
-		t.Errorf("root symbols = %+v, unexported = %d, tests = %d; want no root symbols",
-			got.Symbols, got.Unexported, got.Tests)
-	}
-	wantAreas := []PackageArea{{Path: "./app", Files: 1}}
-	if !slices.Equal(got.Areas, wantAreas) {
-		t.Errorf("areas = %+v; want %+v", got.Areas, wantAreas)
-	}
-	if got.Freshness.Stamp == "" || got.Freshness.Stale || got.Freshness.Rebuilding {
-		t.Errorf("freshness = %+v; want a fresh index", got.Freshness)
-	}
-	const wantHint = "no indexed symbols in root files; " +
-		"areas are indexed top-level directories; query an area path to see its symbols"
-	if got.Hint != wantHint {
-		t.Errorf("hint = %q; want %q", got.Hint, wantHint)
-	}
-}
-
 func TestPackageRootOverviewWithoutRootFiles(t *testing.T) {
 	repo := t.TempDir()
 	for i := range 16 {

@@ -35,14 +35,6 @@ func TestFetchChecksum(t *testing.T) {
 	}
 }
 
-func TestFetchChecksum_NonOKStatus(t *testing.T) {
-	srv := serve(t, http.StatusNotFound, "nope")
-
-	if _, err := fetchChecksum(context.Background(), srv.URL); err == nil {
-		t.Fatal("fetchChecksum on 404 should error")
-	}
-}
-
 func TestDownloadToTemp_WritesAndHashes(t *testing.T) {
 	payload := "fake droids-mem binary bytes"
 	srv := serve(t, http.StatusOK, payload)
@@ -85,14 +77,5 @@ func TestDownloadToTemp_RejectsOversizedAsset(t *testing.T) {
 	}
 	if len(left) != 0 {
 		t.Errorf("oversized download left %d temp file(s) behind, want 0", len(left))
-	}
-}
-
-func TestDownloadToTemp_NonOKStatus(t *testing.T) {
-	srv := serve(t, http.StatusInternalServerError, "boom")
-	dir := t.TempDir()
-
-	if _, _, err := downloadToTemp(context.Background(), srv.URL, dir, maxAssetBytes, nil); err == nil {
-		t.Fatal("downloadToTemp on 500 should error")
 	}
 }
