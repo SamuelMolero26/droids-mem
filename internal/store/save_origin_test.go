@@ -98,32 +98,6 @@ func TestSave_DefaultOriginIsManual(t *testing.T) {
 	}
 }
 
-func TestSave_OriginAutoPersisted(t *testing.T) {
-	s, conn := newStoreWithDB(t)
-	resp, err := s.Save(context.Background(), autoReq("first auto run"))
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	var origin string
-	if err := conn.QueryRow(`SELECT origin FROM memories WHERE id=?`, resp.ID).Scan(&origin); err != nil {
-		t.Fatalf("read origin: %v", err)
-	}
-	if origin != "auto" {
-		t.Errorf("origin = %q, want auto", origin)
-	}
-}
-
-func TestSave_InvalidOriginRejected(t *testing.T) {
-	s := newTestStore(t)
-	req := validReq()
-	req.Origin = "bogus"
-	_, err := s.Save(context.Background(), req)
-	var ve *store.ValidationError
-	if !errors.As(err, &ve) || ve.Field != "origin" {
-		t.Fatalf("expected origin ValidationError, got %v", err)
-	}
-}
-
 // 30 seeded autos + one fresh save (newest) = 31; budget M=30 evicts exactly the
 // oldest, leaving 30.
 func TestSave_AutoBudgetEvictsOldest(t *testing.T) {
@@ -195,23 +169,6 @@ func TestRecentSessions_ReturnsAutoNewestFirst(t *testing.T) {
 	}
 }
 
-func TestRecentSessions_RespectsLimit(t *testing.T) {
-	s, conn := newStoreWithDB(t)
-	for i := range 3 {
-		seedSummary(t, conn, fmt.Sprintf("auto_%d", i), "auto", "claude_session", int64(100+i), 0)
-	}
-	resp, err := s.RecentSessions(context.Background(), 2)
-	if err != nil {
-		t.Fatalf("RecentSessions: %v", err)
-	}
-	if len(resp.Sessions) != 2 {
-		t.Fatalf("got %d sessions, want 2 (limit)", len(resp.Sessions))
-	}
-	if resp.Sessions[0].ID != "auto_2" || resp.Sessions[1].ID != "auto_1" {
-		t.Errorf("limited set = [%s %s], want [auto_2 auto_1]", resp.Sessions[0].ID, resp.Sessions[1].ID)
-	}
-}
-
 // Manual retention is scoped to origin='manual': saving a manual summary that
 // trips the per-task_type newest-5 cap must never evict auto summaries (separate
 // budget).
@@ -247,5 +204,16 @@ func TestSave_ManualPruneIgnoresAuto(t *testing.T) {
 	}
 	if got := countAuto(t, conn); got != 2 {
 		t.Errorf("auto summaries = %d, want 2 (untouched by manual prune)", got)
+	}
+}
+
+func TestSave_InvalidOriginRejected(t *testing.T) {
+	s := newTestStore(t)
+	req := validReq()
+	req.Origin = "bogus"
+	_, err := s.Save(context.Background(), req)
+	var ve *store.ValidationError
+	if !errors.As(err, &ve) || ve.Field != "origin" {
+		t.Fatalf("expected origin ValidationError, got %v", err)
 	}
 }

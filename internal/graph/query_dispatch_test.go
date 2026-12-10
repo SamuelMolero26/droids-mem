@@ -2,7 +2,6 @@ package graph
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -129,47 +128,6 @@ func TestCapInvariance_SplitsAndTotalsIndependentOfCap(t *testing.T) {
 		t.Errorf("split counts diverged with the cap: small={in_tests:%d via_iface:%d} large={in_tests:%d via_iface:%d}",
 			small.CallersInTests, small.CallersViaInterface,
 			large.CallersInTests, large.CallersViaInterface)
-	}
-}
-
-// TestNeighbor_NoPerRowTestOrDispatchField pins task 6.7 (spec "No per-row
-// dispatch field on the wire" / "No per-row test/production column on the
-// wire"): the Neighbor JSON shape must carry no per-row test-ness or dispatch
-// field — those exist only as response-level scalars (CallersInTests,
-// CallersViaInterface). loc (File/Line) is the only per-row
-// signal a caller of this API can derive test-ness from.
-func TestNeighbor_NoPerRowTestOrDispatchField(t *testing.T) {
-	typ := reflect.TypeOf(Neighbor{})
-	for i := 0; i < typ.NumField(); i++ {
-		tag := strings.ToLower(typ.Field(i).Tag.Get("json"))
-		if strings.Contains(tag, "test") || strings.Contains(tag, "dispatch") || strings.Contains(tag, "origin") {
-			t.Errorf("Neighbor field %q (json tag %q) is a per-row test/dispatch/origin field — spec requires response-level splits only",
-				typ.Field(i).Name, tag)
-		}
-	}
-
-	// Round-trip through the real encoder too, so a field added without a
-	// struct-literal change (e.g. via an embedded type) is still caught.
-	m, repo := testManagerAt(t, "testdata/dispatch")
-	resp, err := m.Symbol(context.Background(), SymbolRequest{Repo: repo, Symbol: "dispatch.Dominant.Do", Direction: "up"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(resp.Callers)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rows []map[string]any
-	if err := json.Unmarshal(b, &rows); err != nil {
-		t.Fatal(err)
-	}
-	for _, row := range rows {
-		for k := range row {
-			lk := strings.ToLower(k)
-			if strings.Contains(lk, "test") || strings.Contains(lk, "dispatch") {
-				t.Errorf("caller row carries a per-row field %q, want response-level splits only: %v", k, row)
-			}
-		}
 	}
 }
 

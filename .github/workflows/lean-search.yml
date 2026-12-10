@@ -1,0 +1,39 @@
+name: Lean Search contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/lean-search.yml"
+      - "formal/lean/**"
+      - "internal/store/search*.go"
+      - "internal/store/eval*_test.go"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proof-and-conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - name: Set up Lean
+        run: |
+          archive="$RUNNER_TEMP/lean-4.21.0-linux.tar.zst"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/leanprover/lean4/releases/download/v4.21.0/lean-4.21.0-linux.tar.zst
+          printf '%s  %s\n' '455c6df09d5bd54d2a51b137939c47e2dda816d512ac789c4b3642c9bf98bde8' "$archive" \
+            | sha256sum --check
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+          printf '%s\n' "$RUNNER_TEMP/lean-4.21.0-linux/bin" >> "$GITHUB_PATH"
+      - name: Check proof and compare the model with Go
+        run: go test -count=1 -tags lean_conformance -run '^TestSearch_Lean' ./internal/store

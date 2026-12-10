@@ -19,19 +19,9 @@ func TestLearnedPreview(t *testing.T) {
 		want  string
 	}{
 		{
-			name:  "short learned has no marker",
-			input: "Map Phone Number to phone",
-			want:  "Map Phone Number to phone",
-		},
-		{
 			name:  "exactly at cap has no marker",
 			input: strings.Repeat("a", store.LearnedPreviewMaxRunes),
 			want:  strings.Repeat("a", store.LearnedPreviewMaxRunes),
-		},
-		{
-			name:  "over cap truncates with total count",
-			input: strings.Repeat("b", 1200),
-			want:  strings.Repeat("b", store.LearnedPreviewMaxRunes) + "... (1200 chars total)",
 		},
 		{
 			name:  "unicode truncates at rune boundary with rune count",

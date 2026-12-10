@@ -47,6 +47,9 @@ func cli(t *testing.T, dbPath string, allowedExits []int, args ...string) []byte
 		}
 		t.Fatalf("cli %v: %v", args, err)
 	}
+	if len(allowedExits) > 0 && !slices.Contains(allowedExits, 0) {
+		t.Fatalf("cli %v exited 0, want one of %v", args, allowedExits)
+	}
 	return out
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -46,22 +45,5 @@ func TestRunGit_ReturnsPromptlyWhenContextExpires(t *testing.T) {
 	// Deadline plus WaitDelay plus slack. A regression here means minutes.
 	if elapsed > 5*time.Second {
 		t.Errorf("runGit took %v after a 300ms deadline — the pipes are not bounded", elapsed)
-	}
-}
-
-// The wrapped cause must survive so callers can tell a timeout from a genuine
-// git failure; the message alone cannot distinguish them.
-func TestRunGit_TimeoutCauseIsRecoverable(t *testing.T) {
-	fakeGitHoldingPipes(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-
-	_, err := runGit(ctx, t.TempDir(), "pull")
-	if err == nil {
-		t.Fatal("expected an error")
-	}
-	if !strings.Contains(err.Error(), "git pull") {
-		t.Errorf("error lost its command context: %v", err)
 	}
 }

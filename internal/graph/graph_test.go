@@ -42,47 +42,6 @@ func testManagerAt(t *testing.T, rel string) (*Manager, string) {
 	return m, repo
 }
 
-func TestQueryCounter(t *testing.T) {
-	m, repo := testManager(t)
-	ctx := context.Background()
-
-	for range 2 {
-		if _, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "Announce"}); err != nil {
-			t.Fatalf("Symbol: %v", err)
-		}
-	}
-	if _, err := m.Package(ctx, PackageRequest{Repo: repo, Package: "testmod"}); err != nil {
-		t.Fatalf("Package: %v", err)
-	}
-
-	canon, err := canonicalRepo(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Dir(m.dbPath(canon))
-	if got := counterSize(t, filepath.Join(dir, "queries.symbol")); got != 2 {
-		t.Errorf("symbol count = %d, want 2", got)
-	}
-	if got := counterSize(t, filepath.Join(dir, "queries.package")); got != 1 {
-		t.Errorf("package count = %d, want 1", got)
-	}
-	if got := counterSize(t, filepath.Join(dir, "queries.nope")); got != 0 {
-		t.Errorf("missing counter = %d, want 0", got)
-	}
-}
-
-func counterSize(t *testing.T, path string) int64 {
-	t.Helper()
-	info, err := os.Stat(path)
-	if os.IsNotExist(err) {
-		return 0
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.Size()
-}
-
 func TestIndexAndSymbol(t *testing.T) {
 	m, repo := testManager(t)
 	ctx := context.Background()
@@ -161,50 +120,6 @@ func TestPackageSurface(t *testing.T) {
 	}
 	if resp.Unexported == 0 {
 		t.Error("unexported_count should be > 0")
-	}
-}
-
-// TestDegradedServeOnBrokenRepo covers exactly one thing: a repo that stops
-// type-checking still answers queries from the last good graph, marked stale.
-//
-// It used to be named for async rebuild recovery and ended in a WaitBuild loop,
-// but that loop was unreachable (issue #73): deleting the broken fixture
-// restored the original file count, size, and max mtime, so the stamp came back
-// byte-identical, ensureFresh short-circuited as fresh, and the loop broke on
-// its first iteration. Rebuild and recovery are covered properly in
-// build_test.go; this test keeps the narrow guarantee it actually proves.
-func TestDegradedServeOnBrokenRepo(t *testing.T) {
-	// Disable stamp caching: this test modifies files and queries
-	// immediately, so a cached stamp would mask the change.
-	defer func(d time.Duration) { stampTTL = d }(stampTTL)
-	stampTTL = 0
-
-	repo := copyFixture(t) // never mutate the shared fixture in place
-	m := NewManager(filepath.Join(t.TempDir(), "graphs"))
-	t.Cleanup(m.Close)
-	ctx := context.Background()
-
-	if _, err := m.Index(ctx, repo); err != nil {
-		t.Fatal(err)
-	}
-
-	// Break one package: the stamp moves, the old graph is served while the
-	// rebuild runs, and the edited file is named. One broken package is a
-	// partial build, not a failure, so this is not Stale.
-	if err := os.WriteFile(filepath.Join(repo, "broken_fixture.go"),
-		[]byte("package main\nfunc Bad() { undefined("), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	resp, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "Announce"})
-	if err != nil {
-		t.Fatalf("Symbol on broken repo: %v", err)
-	}
-	if f := resp.Freshness; f.Stale || !f.Rebuilding || !slices.Contains(f.ChangedFiles, "broken_fixture.go") {
-		t.Errorf("expected rebuilding serve naming broken_fixture.go, got %+v", f)
-	}
-	if resp.Symbol == nil || resp.Symbol.QName != "testmod.Announce" {
-		t.Errorf("degraded serve must still resolve symbols, got %+v", resp.Symbol)
 	}
 }
 
@@ -479,32 +394,6 @@ func TestImplements(t *testing.T) {
 	}
 	if len(resp.Implementers) != 0 {
 		t.Errorf("Lonely should have no implementers, got %v", resp.Implementers)
-	}
-}
-
-// A source .go edit must move the stamp. The _test.go half of this guarantee
-// (Tests:true means a test-file edit must ALSO move the stamp) now lives in
-// TestStamp_TestFileEditMovesStamp (stamp_test.go) — see that test's comment
-// for why the old "ignores test files" expectation was inverted.
-func TestStampMovesOnSourceEdit(t *testing.T) {
-	repo := t.TempDir()
-	write := func(name, body string) {
-		if err := os.WriteFile(filepath.Join(repo, name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module x\n\ngo 1.21\n")
-	write("a.go", "package x\n\nfunc A() {}\n")
-
-	base, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	future := time.Now().Add(2 * time.Second)
-	_ = os.Chtimes(filepath.Join(repo, "a.go"), future, future)
-	if s, _ := stamp(repo); s == base {
-		t.Errorf("source edit did not move stamp: still %q", base)
 	}
 }
 

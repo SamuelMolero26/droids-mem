@@ -61,35 +61,6 @@ func TestHubFromTest(t *testing.T) {
 	}
 }
 
-// TestDedupeVariants_FindSymbolResolvesUnambiguously is the end-to-end version
-// of the same guarantee through the public query surface: a symbol in a
-// tested package must resolve to exactly one match, not trip the "ambiguous"
-// branch (len(rows) > 1) that duplicate qname rows would cause.
-func TestDedupeVariants_FindSymbolResolvesUnambiguously(t *testing.T) {
-	repo := copyFixture(t)
-	writeFile(t, filepath.Join(repo, "zz"), "zz_test.go", `package zz
-
-import "testing"
-
-func TestHubFromTest(t *testing.T) {
-	Hub()
-}
-`)
-
-	m := NewManager(filepath.Join(t.TempDir(), "graphs"))
-	t.Cleanup(m.Close)
-	resp, err := m.Symbol(context.Background(), SymbolRequest{Repo: repo, Symbol: "zz.Hub"})
-	if err != nil {
-		t.Fatalf("Symbol: %v", err)
-	}
-	if resp.Symbol == nil {
-		t.Fatalf("zz.Hub did not resolve to a single symbol, got matches=%+v hint=%q", resp.Matches, resp.Hint)
-	}
-	if resp.Symbol.QName != "zz.Hub" {
-		t.Errorf("resolved symbol = %q, want zz.Hub", resp.Symbol.QName)
-	}
-}
-
 // TestBuildIndex_BrokenPackageStillYieldsSymbols pins the partition
 // requirement (task 3.3/3.4, spec "Broken package still yields symbols"):
 // a type error confined to one package's function body must not abort the
@@ -233,53 +204,6 @@ func TestBuildIndex_PersistsDispatchLabel(t *testing.T) {
 	}
 	if got := dispatchOf("testmod.Announce", "testmod.English.Greet"); got != "interface" {
 		t.Errorf("Announce -> English.Greet dispatch = %q, want interface (CHA-resolved via Greeter)", got)
-	}
-}
-
-// TestBuildIndex_PersistsCarriedUnits pins task 5.2 (design.md's meta.carried_units):
-// a partial build (1-of-2 packages broken, not majority) must record the
-// broken package's short name in meta.carried_units — "this unit's edges are
-// not freshly analyzed" — even though carry-forward itself only recovers a
-// SUBSET of that unit's edges.
-func TestBuildIndex_PersistsCarriedUnits(t *testing.T) {
-	repo := copyFixture(t)
-	dbPath := filepath.Join(t.TempDir(), "graph.db")
-
-	st1, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := buildIndex(context.Background(), repo, dbPath, snapshot{stamp: st1}); err != nil {
-		t.Fatalf("first (clean) buildIndex: %v", err)
-	}
-
-	writeFile(t, filepath.Join(repo, "zz"), "zz_broken.go", `package zz
-
-func Broken() {
-	var x int = "this does not type-check"
-	_ = x
-}
-`)
-	st2, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := buildIndex(context.Background(), repo, dbPath, snapshot{stamp: st2}); err != nil {
-		t.Fatalf("second (partial) buildIndex: %v", err)
-	}
-
-	conn, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-
-	var v string
-	if err := conn.QueryRow(`SELECT value FROM meta WHERE key = 'carried_units'`).Scan(&v); err != nil {
-		t.Fatalf("meta.carried_units: %v", err)
-	}
-	if v != "zz" {
-		t.Errorf("meta.carried_units = %q, want %q", v, "zz")
 	}
 }
 

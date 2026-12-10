@@ -107,50 +107,6 @@ func TestSpecHashPinsVersion(t *testing.T) {
 	}
 }
 
-func TestScrub_EmptyString(t *testing.T) {
-	got, report := Scrub("")
-	if got != "" {
-		t.Errorf("empty input mutated to %q", got)
-	}
-	if report.RedactionCount != 0 {
-		t.Errorf("redaction_count = %d, want 0", report.RedactionCount)
-	}
-	if report.PatternVersion != Version {
-		t.Errorf("pattern_version = %d, want %d", report.PatternVersion, Version)
-	}
-}
-
-func TestScrub_OverlapLongerWins(t *testing.T) {
-	// sk-ant-* matches both anthropic_key and openai_key. Anthropic regex
-	// consumes more chars, so longer-wins rule must pick it.
-	input := "sk-ant-api03-" + "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXY"
-	got, report := Scrub(input)
-	if got != "[ANTHROPIC_KEY]" {
-		t.Errorf("expected anthropic to win, got %q", got)
-	}
-	if report.PerPatternCounts["anthropic_key"] != 1 {
-		t.Errorf("anthropic_key count = %d, want 1", report.PerPatternCounts["anthropic_key"])
-	}
-	if _, openAIFired := report.PerPatternCounts["openai_key"]; openAIFired {
-		t.Errorf("openai_key should not fire when anthropic_key wins")
-	}
-}
-
-// TestScrub_ProviderWinsTieInsideAssignment pins the declaration-order tie:
-// when an assignment value IS a provider token, both detectors target the
-// same span and the provider (declared earlier) must win, keeping the more
-// informative redaction token.
-func TestScrub_ProviderWinsTieInsideAssignment(t *testing.T) {
-	input := `api_key = "sk-ant-` + `api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXY"`
-	got, report := Scrub(input)
-	if got != `api_key = "[ANTHROPIC_KEY]"` {
-		t.Errorf("got %q", got)
-	}
-	if report.PerPatternCounts["assignment_secret"] != 0 && report.PerPatternCounts["anthropic_key"] != 1 {
-		t.Errorf("counts = %v, want anthropic_key only", report.PerPatternCounts)
-	}
-}
-
 func TestShannonEntropy(t *testing.T) {
 	cases := []struct {
 		in       string

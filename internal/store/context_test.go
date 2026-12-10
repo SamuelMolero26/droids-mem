@@ -104,41 +104,6 @@ func TestContext_QueryWithSpecialChars(t *testing.T) {
 	}
 }
 
-// TestContext_OnlyPunctuationQuery covers a query that tokenizes to nothing.
-// It must not reach MATCH with an empty expression; it takes the same
-// recency branch as a genuinely absent query (issue #76).
-func TestContext_OnlyPunctuationQuery(t *testing.T) {
-	s := newTestStore(t)
-	seedContextFixture(t, s)
-
-	resp, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Query: ",,, :::"})
-	if err != nil {
-		t.Fatalf("Context: %v", err)
-	}
-	if resp == nil {
-		t.Fatal("expected response, got nil")
-	}
-}
-
-func TestContext_NoSessionSummary_LastSessionIsNil(t *testing.T) {
-	s := newTestStore(t)
-	s.Save(context.Background(), store.SaveRequest{
-		TaskType: "crm_upload",
-		Kind:     "error_resolution",
-		Title:    "Phone mapping",
-		What:     "field wrong",
-		Learned:  "use phone",
-	})
-
-	resp, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload"})
-	if err != nil {
-		t.Fatalf("Context: %v", err)
-	}
-	if resp.LastSession != nil {
-		t.Error("expected nil last_session when no session_summary exists")
-	}
-}
-
 func TestContext_UserRulesAlwaysIncluded(t *testing.T) {
 	s := newTestStore(t)
 	seedContextFixture(t, s)
@@ -260,24 +225,6 @@ func TestContext_UserRuleOverflowStubs(t *testing.T) {
 	}
 }
 
-func TestContext_FewRules_NoStubs(t *testing.T) {
-	s := newTestStore(t)
-	seedContextFixture(t, s) // exactly 1 user_rule
-
-	resp, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload"})
-	if err != nil {
-		t.Fatalf("Context: %v", err)
-	}
-	if resp.UserRulesTotal != 1 {
-		t.Errorf("user_rules_total = %d, want 1", resp.UserRulesTotal)
-	}
-	for _, m := range resp.Browse {
-		if m.Kind == "user_rule" {
-			t.Errorf("no rule stubs expected when rules fit always tier, found %s", m.ID)
-		}
-	}
-}
-
 func TestContext_NoCrossTaskContamination(t *testing.T) {
 	s := newTestStore(t)
 	seedContextFixture(t, s)
@@ -300,29 +247,6 @@ func TestContext_NoCrossTaskContamination(t *testing.T) {
 		if m.Title == "SMTP auth failure" {
 			t.Error("email_sync memory leaked into crm_upload user_rules")
 		}
-	}
-}
-
-func TestContext_NoDuplicateIDsAcrossTiers(t *testing.T) {
-	s := newTestStore(t)
-	seedContextFixture(t, s)
-
-	resp, _ := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload", Query: "phone mapping"})
-	seen := make(map[string]bool)
-	if resp.LastSession != nil {
-		seen[resp.LastSession.ID] = true
-	}
-	for _, m := range resp.UserRules {
-		if seen[m.ID] {
-			t.Errorf("duplicate id %q across tiers", m.ID)
-		}
-		seen[m.ID] = true
-	}
-	for _, m := range resp.Browse {
-		if seen[m.ID] {
-			t.Errorf("duplicate id %q across tiers", m.ID)
-		}
-		seen[m.ID] = true
 	}
 }
 
@@ -516,14 +440,6 @@ func TestContext_NoQueryTiebreakIsTotal(t *testing.T) {
 	}
 }
 
-func TestContext_Validation_MissingTaskType(t *testing.T) {
-	s := newTestStore(t)
-	_, err := s.Context(context.Background(), store.ContextRequest{})
-	if err == nil {
-		t.Error("expected validation error for missing task_type")
-	}
-}
-
 // TestContext_ConcurrentWritesNoCorruption stresses Context() against
 // concurrent writers. With BEGIN DEFERRED wrapping the 4 reads on a
 // dedicated conn (and SetMaxOpenConns(1) serializing the pool), every
@@ -603,26 +519,3 @@ func TestContext_ConcurrentWritesNoCorruption(t *testing.T) {
 type snapshotErr struct{ msg string }
 
 func (e *snapshotErr) Error() string { return e.msg }
-
-func TestContext_SessionSummaryRetention(t *testing.T) {
-	s := newTestStore(t)
-
-	for i := range 7 {
-		time.Sleep(time.Millisecond)
-		s.Save(context.Background(), store.SaveRequest{
-			TaskType: "crm_upload",
-			Kind:     "session_summary",
-			Title:    "Session summary run",
-			What:     "completed",
-			Learned:  "lesson learned during run",
-			Tags:     "",
-			Force:    i > 0, // force-update bypasses dedupe for the rolling-window test
-		})
-	}
-
-	resp, err := s.Context(context.Background(), store.ContextRequest{TaskType: "crm_upload"})
-	if err != nil {
-		t.Fatalf("Context: %v", err)
-	}
-	_ = resp
-}

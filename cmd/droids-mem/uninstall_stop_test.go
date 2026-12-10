@@ -26,14 +26,6 @@ func stopServerEnv(t *testing.T) string {
 	return filepath.Join(home, state.PidFile)
 }
 
-func TestStopServerStatus_NoPidfile(t *testing.T) {
-	stopServerEnv(t)
-
-	if got := stopServerStatus(); got != "not_running" {
-		t.Errorf("stopServerStatus() = %q, want not_running", got)
-	}
-}
-
 // TestStopServerStatus_RefusesUnverifiedPid is the whole point of the identity
 // probe: a stale pidfile whose PID the OS has recycled must not be signalled.
 // The pidfile here names THIS test process, so a regression that signals

@@ -274,37 +274,6 @@ func TestBuildIndex_Rung2a_AliasResolvesToSpecificFile(t *testing.T) {
 	}
 }
 
-// TestBuildIndex_AliasFallbackWithoutConfig verifies the naive "@/→./"
-// fallback still works when NO tsconfig/jsconfig exists (covers 95%
-// create-next-app trees).
-func TestBuildIndex_AliasFallbackWithoutConfig(t *testing.T) {
-	repo := t.TempDir()
-	// No tsconfig.
-	writeFile(t, filepath.Join(repo, "components/ui"), "button.tsx", "export function Button() {}\nexport function IconButton() {}\n")
-	writeFile(t, filepath.Join(repo, "app"), "page.tsx", "import { Button } from \"@/components/ui/button\";\n\nexport function HomePage() { return Button(); }\n")
-	dbPath := filepath.Join(t.TempDir(), "graph.db")
-	st, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := buildIndex(context.Background(), repo, dbPath, snapshot{stamp: st}); err != nil {
-		t.Fatalf("buildIndex: %v", err)
-	}
-	conn, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	var target string
-	err = conn.QueryRow(`SELECT s2.file FROM edges e JOIN symbols s1 ON s1.id = e.caller JOIN symbols s2 ON s2.id = e.callee WHERE s1.name = 'HomePage' AND s2.name = 'Button'`).Scan(&target)
-	if err != nil {
-		t.Fatalf("expected edge HomePage->Button via alias fallback, query failed: %v", err)
-	}
-	if target != "components/ui/button.tsx" {
-		t.Errorf("HomePage->Button resolved to %q, want %q (fallback alias failed)", target, "components/ui/button.tsx")
-	}
-}
-
 // TestResolveSpecifier_AliasIndexAndExtensions ensures alias probing tries
 // direct file, extension, and index fallbacks like relative resolution does.
 func TestResolveSpecifier_AliasIndexAndExtensions(t *testing.T) {

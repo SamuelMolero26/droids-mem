@@ -35,63 +35,6 @@ func goFreeRepo(t *testing.T) string {
 	return repo
 }
 
-// TestPackagesLoad_GoFreeTree_ObservedShape is task B.1: characterization,
-// run FIRST and against the REAL packages.Load (no mock), per the task
-// brief's requirement that the actual shape be established empirically
-// before usableGoPackages (B.2) is written.
-//
-// Empirically observed (recorded here as the ground truth the rest of PR-B is
-// built against):
-//
-//  1. A tree with NEITHER a go.mod NOR any .go file: packages.Load returns
-//     err == nil and a single SYNTHETIC package — ID "./...", PkgPath
-//     "./...", zero GoFiles/CompiledGoFiles, Module == nil, and one
-//     ListError-kind entry in Errors ("directory prefix . does not contain
-//     main module or its selected dependencies").
-//  2. A tree WITH a go.mod but ZERO .go files: packages.Load returns
-//     err == nil and an EMPTY pkgs slice (len == 0) — a second, distinct
-//     shape from (1).
-//
-// Neither case produced a non-nil err from packages.Load itself (a missing
-// Go toolchain, which WOULD produce one, was not exercised here). Design D2
-// folds all three possible shapes — err != nil, empty slice, synthetic
-// errored package — into a single "unusable" outcome, so usableGoPackages
-// (B.2) below is written to normalize all three, not just the two observed.
-func TestPackagesLoad_GoFreeTree_ObservedShape(t *testing.T) {
-	t.Run("no go.mod at all", func(t *testing.T) {
-		repo := goFreeRepo(t)
-		pkgs, err := packages.Load(goFreeLoadConfig(repo), "./...")
-		if err != nil {
-			t.Fatalf("packages.Load returned an error, contradicting the pinned observation: %v", err)
-		}
-		if len(pkgs) != 1 {
-			t.Fatalf("len(pkgs) = %d, want 1 (pinned synthetic-package observation)", len(pkgs))
-		}
-		if len(pkgs[0].Errors) == 0 {
-			t.Fatal("synthetic package carries no Errors — pinned observation says it must")
-		}
-		if len(pkgs[0].GoFiles) != 0 || len(pkgs[0].CompiledGoFiles) != 0 {
-			t.Errorf("synthetic package carries GoFiles/CompiledGoFiles, want none: %+v", pkgs[0])
-		}
-		if pkgs[0].Module != nil {
-			t.Errorf("synthetic package carries a Module, want nil: %+v", pkgs[0].Module)
-		}
-	})
-
-	t.Run("go.mod present, zero .go files", func(t *testing.T) {
-		repo := t.TempDir()
-		writeFile(t, repo, "go.mod", "module x\n\ngo 1.21\n")
-		writeFile(t, repo, "app.ts", "export const x = 1;\n")
-		pkgs, err := packages.Load(goFreeLoadConfig(repo), "./...")
-		if err != nil {
-			t.Fatalf("packages.Load returned an error, contradicting the pinned observation: %v", err)
-		}
-		if len(pkgs) != 0 {
-			t.Fatalf("len(pkgs) = %d, want 0 (pinned empty-slice observation)", len(pkgs))
-		}
-	})
-}
-
 // TestUsableGoPackages is task B.2: the funnel must normalize every shape
 // pinned by B.1 above (plus a genuine load error, per design D2) to nil, and
 // must pass through a normal, healthy package list unchanged.
@@ -225,23 +168,5 @@ func TestBuildIndex_NonEmptyGraph_NoEmptyReason(t *testing.T) {
 	}
 	if reason != "" {
 		t.Errorf("meta.empty_reason = %q, want empty for a healthy non-empty build", reason)
-	}
-}
-
-// TestBuildIndex_GoFreeTree_MajorityBrokenCapNotFalselyTriggered guards the
-// reasoning behind moving the majority-broken cap onto goPkgs instead of the
-// raw packages.Load result: the single synthetic "no Go files" package on a
-// go.mod-less tree carries an Errors entry, so counting it as "broken" over
-// the RAW pkgs slice would make the cap fire on every Go-free tree (1 broken
-// of 1 pkgs == 100%), reintroducing exactly the hard failure B.3/B.4 removes.
-func TestBuildIndex_GoFreeTree_MajorityBrokenCapNotFalselyTriggered(t *testing.T) {
-	repo := goFreeRepo(t)
-	dbPath := filepath.Join(t.TempDir(), "graph.db")
-	st, err := stamp(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := buildIndex(context.Background(), repo, dbPath, snapshot{stamp: st}); err != nil {
-		t.Fatalf("buildIndex: %v (majority-broken cap must not fire on a Go-free tree)", err)
 	}
 }

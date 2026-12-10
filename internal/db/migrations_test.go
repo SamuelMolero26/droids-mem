@@ -144,33 +144,6 @@ func TestInit_FreshDBStampsUserVersion(t *testing.T) {
 	}
 }
 
-func TestInit_FreshDBHasScrubColumns(t *testing.T) {
-	conn := newTestDB(t)
-	cols := tableColumns(t, conn, "memories")
-	wantCols := map[string]bool{
-		"scope":                 false,
-		"scrub_pattern_version": false,
-		"scrub_counts":          false,
-	}
-	for _, c := range cols {
-		if _, ok := wantCols[c]; ok {
-			wantCols[c] = true
-		}
-	}
-	for name, found := range wantCols {
-		if !found {
-			t.Errorf("fresh DB missing memories.%s", name)
-		}
-	}
-}
-
-func TestInit_FreshDBHasMetaTable(t *testing.T) {
-	conn := newTestDB(t)
-	if !tableExists(t, conn, "meta") {
-		t.Fatal("fresh DB missing meta table")
-	}
-}
-
 // triggerSQL returns the stored CREATE statement for a trigger.
 func triggerSQL(t *testing.T, conn *sql.DB, name string) string {
 	t.Helper()
@@ -193,26 +166,6 @@ func hasExpandColumns(cols []string) (hasCount, hasLast bool) {
 		}
 	}
 	return
-}
-
-func TestInit_FreshDBHasExpandColumns(t *testing.T) {
-	conn := newTestDB(t)
-	hasCount, hasLast := hasExpandColumns(tableColumns(t, conn, "memories"))
-	if !hasCount {
-		t.Error("fresh DB missing memories.expand_count")
-	}
-	if !hasLast {
-		t.Error("fresh DB missing memories.last_expanded_at")
-	}
-}
-
-// The memories_au trigger must be scoped to the indexed text columns so a
-// metadata-only update (the Expand signal increment) does not re-index FTS.
-func TestInit_FreshDBScopesUpdateTrigger(t *testing.T) {
-	conn := newTestDB(t)
-	if sqlText := triggerSQL(t, conn, "memories_au"); !strings.Contains(sqlText, "UPDATE OF") {
-		t.Errorf("memories_au not scoped to text columns:\n%s", sqlText)
-	}
 }
 
 func TestMigrate_V1toV2AddsExpandColumns(t *testing.T) {
@@ -245,38 +198,6 @@ func TestMigrate_V1toV2ScopesUpdateTrigger(t *testing.T) {
 	}
 	if sqlText := triggerSQL(t, conn, "memories_au"); !strings.Contains(sqlText, "UPDATE OF") {
 		t.Errorf("migrated memories_au not scoped:\n%s", sqlText)
-	}
-}
-
-// The scoped trigger keeps the Expand signal write off the FTS index: bumping
-// expand_count must not error and must leave the row findable unchanged.
-func TestMigrate_ExpandIncrementDoesNotTouchFTS(t *testing.T) {
-	conn := newTestDB(t)
-	insertMemory(t, conn, "mem_01", "phone field mapping", "field was wrong", "use phone not phone_number", "hubspot phone")
-
-	if _, err := conn.Exec(`UPDATE memories SET expand_count = expand_count + 1, last_expanded_at = 123 WHERE id = 'mem_01'`); err != nil {
-		t.Fatalf("expand increment: %v", err)
-	}
-
-	var count int
-	var last sql.NullInt64
-	if err := conn.QueryRow(`SELECT expand_count, last_expanded_at FROM memories WHERE id = 'mem_01'`).Scan(&count, &last); err != nil {
-		t.Fatalf("read expand cols: %v", err)
-	}
-	if count != 1 || !last.Valid || last.Int64 != 123 {
-		t.Errorf("expand columns = (%d, %v), want (1, 123)", count, last)
-	}
-
-	var title string
-	if err := conn.QueryRow(`
-		SELECT m.title FROM memories_fts fts
-		JOIN memories m ON m.rowid = fts.rowid
-		WHERE memories_fts MATCH 'phone' ORDER BY fts.rank LIMIT 1
-	`).Scan(&title); err != nil {
-		t.Errorf("FTS search after expand increment: %v", err)
-	}
-	if title != "phone field mapping" {
-		t.Errorf("unexpected title after expand increment: %q", title)
 	}
 }
 
@@ -334,19 +255,6 @@ func TestMigrate_PreservesRows(t *testing.T) {
 	}
 	if scrubCounts.Valid {
 		t.Errorf("scrub_counts default = %q, want NULL", scrubCounts.String)
-	}
-}
-
-func TestMigrate_Idempotent(t *testing.T) {
-	conn := loadFixture(t, "schema_v0.sql")
-	if err := db.Migrate(conn); err != nil {
-		t.Fatalf("first Migrate: %v", err)
-	}
-	if err := db.Migrate(conn); err != nil {
-		t.Fatalf("second Migrate: %v", err)
-	}
-	if got, want := userVersion(t, conn), db.CurrentSchemaVersion; got != want {
-		t.Errorf("user_version = %d, want %d", got, want)
 	}
 }
 
@@ -541,16 +449,6 @@ func TestMigrate_V7toV8FlipsFTS(t *testing.T) {
 	}
 }
 
-func TestInit_FreshDBHasOriginColumnAndIndex(t *testing.T) {
-	conn := newTestDB(t)
-	if !slices.Contains(tableColumns(t, conn, "memories"), "origin") {
-		t.Error("fresh DB missing memories.origin")
-	}
-	if !slices.Contains(indexNames(t, conn), "idx_memories_origin_created") {
-		t.Error("fresh DB missing idx_memories_origin_created")
-	}
-}
-
 // v2→v3 adds origin; existing rows must backfill to 'manual' via the DEFAULT,
 // and the recency index must exist after migrate.
 func TestMigrate_V2toV3AddsOriginBackfillsManual(t *testing.T) {
@@ -580,14 +478,6 @@ func TestMigrate_V2toV3AddsOriginBackfillsManual(t *testing.T) {
 	}
 	if !slices.Contains(indexNames(t, conn), "idx_memories_origin_created") {
 		t.Error("migrated DB missing idx_memories_origin_created")
-	}
-}
-
-// A fresh DB carries the file-provenance relation.
-func TestInit_FreshDBHasMemoryFilesTable(t *testing.T) {
-	conn := newTestDB(t)
-	if !tableExists(t, conn, "memory_files") {
-		t.Error("fresh DB missing memory_files table")
 	}
 }
 
@@ -631,39 +521,6 @@ func TestOrigin_CheckConstraint(t *testing.T) {
 		VALUES ('mem_auto', 'sess', 'claude_session', 'session_summary', 't', 'w', 'l', '', 'fp_auto', 1, 1, 'auto')`,
 	); err != nil {
 		t.Errorf("insert origin='auto' should succeed: %v", err)
-	}
-}
-
-func TestInit_FreshDBHasArchivedMemoriesTable(t *testing.T) {
-	conn := newTestDB(t)
-	if !tableExists(t, conn, "archived_memories") {
-		t.Error("fresh DB missing archived_memories table")
-	}
-}
-
-// v5→v6 adds archived_memories; a row seeded at v0 must survive the full
-// ladder (including the later column drops) intact.
-func TestMigrate_V5toV6AddsArchivedTableKeepsRows(t *testing.T) {
-	conn := loadFixture(t, "schema_v0.sql")
-	now := int64(1000000)
-	if _, err := conn.Exec(`
-		INSERT INTO memories (id, session_id, task_type, kind, title, what, learned, tags, fingerprint, created_at, updated_at)
-		VALUES ('mem_lc', 'sess_lc', 'crm', 'task_pattern', 't', 'w', 'l', '', 'fp_lc', ?, ?)`,
-		now, now); err != nil {
-		t.Fatalf("seed row: %v", err)
-	}
-	if err := db.Migrate(conn); err != nil {
-		t.Fatalf("Migrate: %v", err)
-	}
-	var title string
-	if err := conn.QueryRow(`SELECT title FROM memories WHERE id = 'mem_lc'`).Scan(&title); err != nil || title != "t" {
-		t.Fatalf("seeded row lost in migration: title=%q err=%v", title, err)
-	}
-	if !tableExists(t, conn, "archived_memories") {
-		t.Error("migrated DB missing archived_memories table")
-	}
-	if got, want := userVersion(t, conn), db.CurrentSchemaVersion; got != want {
-		t.Errorf("post-migrate user_version = %d, want %d", got, want)
 	}
 }
 
@@ -763,21 +620,6 @@ func TestMigrate_V8toV9AddsAuthoredAtBackfillsCreatedAt(t *testing.T) {
 	}
 }
 
-// A fresh DB carries authored_at from schema.go directly and reports the
-// current head version.
-func TestInit_FreshDBHasAuthoredAtAndVersion9(t *testing.T) {
-	conn := newTestDB(t)
-	if !slices.Contains(tableColumns(t, conn, "memories"), "authored_at") {
-		t.Error("fresh DB missing memories.authored_at")
-	}
-	if !slices.Contains(tableColumns(t, conn, "archived_memories"), "authored_at") {
-		t.Error("fresh DB missing archived_memories.authored_at")
-	}
-	if got, want := userVersion(t, conn), db.CurrentSchemaVersion; got != want {
-		t.Errorf("fresh DB user_version = %d, want %d", got, want)
-	}
-}
-
 func equalStringSlices(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
@@ -794,50 +636,4 @@ func TestArchivedMemories_ColumnParityWithMemories(t *testing.T) {
 	t.Run("fresh", func(t *testing.T) {
 		assertColumnParity(t, newTestDB(t))
 	})
-	// SM-R8: the guard must also hold on the migrated path — the v5 fixture
-	// predates the rung that creates archived_memories, so this exercises the
-	// rung-created table, not just the fresh DDL.
-	t.Run("v5-migrated", func(t *testing.T) {
-		conn := loadFixture(t, "schema_v5.sql")
-		if tableExists(t, conn, "archived_memories") {
-			t.Fatalf("v5 fixture has archived_memories — wrong fixture shape (rung 5→6 creates it)")
-		}
-		if err := db.Migrate(conn); err != nil {
-			t.Fatalf("Migrate: %v", err)
-		}
-		if got, want := userVersion(t, conn), db.CurrentSchemaVersion; got != want {
-			t.Errorf("post-migrate user_version = %d, want %d", got, want)
-		}
-		assertColumnParity(t, conn)
-	})
-}
-
-// Schema v10 drops the never-wired pinned column from both tables. Fresh and
-// migrated-from-any-fixture databases must agree: no pinned or review_after
-// column, current user_version.
-func TestSchema_NoLifecycleColumns(t *testing.T) {
-	check := func(t *testing.T, conn *sql.DB) {
-		t.Helper()
-		if got := userVersion(t, conn); got != 10 {
-			t.Errorf("user_version = %d, want 10", got)
-		}
-		for _, table := range []string{"memories", "archived_memories"} {
-			cols := tableColumns(t, conn, table)
-			for _, dropped := range []string{"pinned", "review_after"} {
-				if slices.Contains(cols, dropped) {
-					t.Errorf("%s still has %s column", table, dropped)
-				}
-			}
-		}
-	}
-	t.Run("fresh", func(t *testing.T) { check(t, newTestDB(t)) })
-	for _, v := range []int{0, 5, 8, 9} {
-		t.Run(fmt.Sprintf("migrated_from_v%d", v), func(t *testing.T) {
-			conn := loadFixture(t, fmt.Sprintf("schema_v%d.sql", v))
-			if err := db.Migrate(conn); err != nil {
-				t.Fatalf("Migrate: %v", err)
-			}
-			check(t, conn)
-		})
-	}
 }

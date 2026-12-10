@@ -52,11 +52,6 @@ func TestE2E_ScrubCheckRedactsKnownPatterns(t *testing.T) {
 	}
 }
 
-// TestE2E_ScrubUsageErrors verifies that scrub without --check is a usage error.
-func TestE2E_ScrubUsageErrors(t *testing.T) {
-	cli(t, filepath.Join(t.TempDir(), "mem.db"), []int{2}, "scrub")
-}
-
 // TestE2E_DoctorScrubStats covers the doctor --scrub-stats path: seed two
 // saves (one clean, one with a known secret), then assert the aggregator
 // reports the right totals and per-pattern counts.

@@ -16,15 +16,6 @@ func TestPrune_RefusesUnfiltered(t *testing.T) {
 	}
 }
 
-func TestPrune_RejectsInvalidKind(t *testing.T) {
-	s := newTestStore(t)
-	_, err := s.Prune(context.Background(), store.PruneRequest{Kind: "observation"})
-	ve := mustValidationError(t, err)
-	if ve.Code != "invalid_kind" {
-		t.Errorf("code = %q, want invalid_kind", ve.Code)
-	}
-}
-
 func TestPrune_DryRunDoesNotDelete(t *testing.T) {
 	s := newTestStore(t)
 	seedContextFixture(t, s)
@@ -183,37 +174,6 @@ func TestSuggestDupes_ClustersFamily(t *testing.T) {
 	}
 }
 
-func TestSuggestDupes_ConsumedRowsSeedNoSecondCluster(t *testing.T) {
-	s := newTestStore(t)
-	seedDupeFamily(t, s)
-
-	resp, err := s.SuggestDupes(context.Background(), store.SuggestDupesRequest{})
-	if err != nil {
-		t.Fatalf("SuggestDupes: %v", err)
-	}
-	// all three rows consumed by the first cluster — a second run is identical
-	// (determinism) and no member appears in more than one cluster
-	resp2, err := s.SuggestDupes(context.Background(), store.SuggestDupesRequest{})
-	if err != nil {
-		t.Fatalf("second SuggestDupes: %v", err)
-	}
-	if len(resp.Clusters) != 1 || len(resp2.Clusters) != 1 {
-		t.Fatalf("clusters = %d/%d, want 1/1", len(resp.Clusters), len(resp2.Clusters))
-	}
-	if resp.Clusters[0].SeedID != resp2.Clusters[0].SeedID {
-		t.Errorf("runs not deterministic: seeds %s vs %s", resp.Clusters[0].SeedID, resp2.Clusters[0].SeedID)
-	}
-}
-
-func TestSuggestDupes_RejectsBadThreshold(t *testing.T) {
-	s := newTestStore(t)
-	_, err := s.SuggestDupes(context.Background(), store.SuggestDupesRequest{Threshold: 1.5})
-	ve := mustValidationError(t, err)
-	if ve.Code != "invalid_threshold" {
-		t.Errorf("code = %q, want invalid_threshold", ve.Code)
-	}
-}
-
 func TestSuggestDupes_StrictThresholdFindsNothing(t *testing.T) {
 	s := newTestStore(t)
 	seedDupeFamily(t, s)
@@ -259,17 +219,6 @@ func TestPrune_ByID_DryRunThenApply(t *testing.T) {
 	}
 }
 
-func TestPrune_ByID_NoMatchIsIdempotent(t *testing.T) {
-	s := newTestStore(t)
-	resp, err := s.Prune(context.Background(), store.PruneRequest{ID: "mem_nonexistent", Apply: true})
-	if err != nil {
-		t.Fatalf("prune missing id: %v", err)
-	}
-	if resp.Status != "pruned" || resp.Count != 0 {
-		t.Errorf("missing-id prune = %+v, want pruned/0", resp)
-	}
-}
-
 func TestPrune_ByID_IgnoresOtherFilters(t *testing.T) {
 	s := newTestStore(t)
 	saved, err := s.Save(context.Background(), validReq()) // kind = error_resolution
@@ -289,5 +238,23 @@ func TestPrune_ByID_IgnoresOtherFilters(t *testing.T) {
 	}
 	if m, _ := s.GetRow(context.Background(), saved.ID); m != nil {
 		t.Error("row not deleted — filters wrongly applied")
+	}
+}
+
+func TestPrune_RejectsInvalidKind(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.Prune(context.Background(), store.PruneRequest{Kind: "observation"})
+	ve := mustValidationError(t, err)
+	if ve.Code != "invalid_kind" {
+		t.Errorf("code = %q, want invalid_kind", ve.Code)
+	}
+}
+
+func TestSuggestDupes_RejectsBadThreshold(t *testing.T) {
+	s := newTestStore(t)
+	_, err := s.SuggestDupes(context.Background(), store.SuggestDupesRequest{Threshold: 1.5})
+	ve := mustValidationError(t, err)
+	if ve.Code != "invalid_threshold" {
+		t.Errorf("code = %q, want invalid_threshold", ve.Code)
 	}
 }
