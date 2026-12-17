@@ -1,7 +1,7 @@
 name: Lean latest probe
 
 # Nightly forward-compat probe, fuzz-style: lean-search.yml proves the specs
-# on the pinned Lean 4.21.0; this job only flags upstream drift early. A
+# on the pinned Lean 4.37.1; this job only flags upstream drift early. A
 # failure here is a to-fix signal for the pin bump, never a merge gate.
 on:
   schedule:

@@ -29,14 +29,14 @@ jobs:
           go-version: stable
       - name: Set up Lean
         run: |
-          archive="$RUNNER_TEMP/lean-4.21.0-linux.tar.zst"
+          archive="$RUNNER_TEMP/lean-4.37.1-linux.tar.zst"
           curl --fail --silent --show-error --location --retry 3 \
             --output "$archive" \
-            https://github.com/leanprover/lean4/releases/download/v4.21.0/lean-4.21.0-linux.tar.zst
-          printf '%s  %s\n' '455c6df09d5bd54d2a51b137939c47e2dda816d512ac789c4b3642c9bf98bde8' "$archive" \
+            https://github.com/leanprover/lean4/releases/download/v4.37.1/lean-4.37.1-linux.tar.zst
+          printf '%s  %s\n' 'dd354d8f12414de3ca9c53290c70c38f4272bd6d6c9b659da24fd3438873bea1' "$archive" \
             | sha256sum --check
           tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
-          printf '%s\n' "$RUNNER_TEMP/lean-4.21.0-linux/bin" >> "$GITHUB_PATH"
+          printf '%s\n' "$RUNNER_TEMP/lean-4.37.1-linux/bin" >> "$GITHUB_PATH"
       - name: Audit proofs and require Go conformance
         run: python3 formal/verify.py
       - name: Verify recall guards reject deliberate defects in a temporary copy

@@ -32,7 +32,7 @@ theorem selection_ordered (xs : List Candidate) : (selectRecall xs).Sublist xs :
   cases xs.filter Candidate.eligible with
   | nil => exact List.Sublist.refl _
   | cons first rest =>
-    exact List.Sublist.cons₂ first ((List.take_sublist 2 _).trans List.filter_sublist)
+    exact List.Sublist.cons_cons first ((List.take_sublist 2 _).trans List.filter_sublist)
 
 -- Even when later scores are larger, the first eligible hit sets the cutoff.
 theorem selection_prefix (xs : List Candidate) (first : Candidate) (rest : List Candidate)
@@ -40,7 +40,7 @@ theorem selection_prefix (xs : List Candidate) (first : Candidate) (rest : List 
     selectRecall xs = (xs.filter fun x => meetsRate first x && x.eligible).take 3 := by
   have self : meetsRate first first = true := by simp [meetsRate]; omega
   rw [← List.filter_filter, h]
-  simp [selectRecall, h, List.filter_cons, self]
+  simp [selectRecall, h, self]
 
 theorem selection_sound (xs : List Candidate) (first x : Candidate) (rest : List Candidate)
     (h : xs.filter Candidate.eligible = first :: rest) (hx : x ∈ selectRecall xs) :

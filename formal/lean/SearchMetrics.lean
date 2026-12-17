@@ -1,9 +1,7 @@
 import Init.Omega
-import Std.Internal.Rat
+import Init.Data.Rat
 
 set_option warningAsError true
-
-open Std.Internal
 
 -- none is an excluded fixture; some 0 is a scored miss.
 def scoredRanks (fixtures : List (Option Nat)) : List Nat :=
