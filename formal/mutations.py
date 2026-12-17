@@ -33,7 +33,8 @@ def reject(root, file, before, after, reason, test=None, *, regenerate=False):
             or (test and f"--- FAIL: {test} " not in result.stdout)):
         print(result.stdout)
         raise SystemExit(f"Expected rejection for {file}: {before} -> {after} ({reason})")
-    print(f"Detected: {file}: {before} -> {after}")
+    # No "file.go:" shape: setup-go's problem matcher would annotate it as an error.
+    print(f"Detected mutation in {file} ({before} -> {after})")
 
 
 def check(root):
