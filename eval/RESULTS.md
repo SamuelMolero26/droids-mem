@@ -14,6 +14,8 @@ EVAL_WRITE_REPORT=1 go test ./internal/store -run TestRecallBenchmark -count=1
 
 **Queries** — 33, each hand-authored to name exactly one correct memory and worded independently of it.
 
+**Environment** — fresh in-memory SQLite (pure Go, FTS5, porter stemming), deterministic fixtures, no network. The default `mem_search` call has no `limit`: 5 results, reranked from 15 candidates. The window-20 diagnostic uses `limit` 20: 20 results, reranked from 60 candidates. Candidates are fetched at 3x the limit.
+
 **Query classes** — how a query is related to its target:
 
 | class | relation to the target's wording |
@@ -30,6 +32,7 @@ EVAL_WRITE_REPORT=1 go test ./internal/store -run TestRecallBenchmark -count=1
 |---|---|
 | recall@1 | target came back first, ahead of every distractor |
 | recall@5 | target came back within the top 5 — `mem_search`'s default page |
+| window 20 | diagnostic only: `limit` 20 reranks up to 60 candidates; its top five is not default recall |
 | MRR | mean reciprocal rank: 1.00 = always first, 0.50 = typically second |
 
 ## mem_search
@@ -40,8 +43,10 @@ EVAL_WRITE_REPORT=1 go test ./internal/store -run TestRecallBenchmark -count=1
 | morphological | 1 | 100% | 100% | 1.00 |
 | word-order | 7 | 100% | 100% | 1.00 |
 | reword | 10 | 100% | 100% | 1.00 |
-| synonym (zero overlap) | 12 | 58% | 92% | 0.70 |
+| synonym (zero overlap) | 12 | 58% | 92% | 0.69 |
 | overall | 33 | 85% | 97% | 0.89 |
+
+Default call: no `limit` (5 results, 15 candidates), unscoped. Window-20 diagnostic, same queries (`limit` 20, 60 candidates): recall@1 85%, recall@5 97%, recall@10 100%, MRR 0.89.
 
 ## mem_context browse tier
 
@@ -54,12 +59,12 @@ A pair is **eligible** when its target is structurally reachable there: a browse
 | with query | 100% | 33 |
 | no query (session-start default) | 100% | 33 |
 
-## Misses — target outside `mem_search`'s top 5
+## Misses — target absent from default `mem_search`
 
-- **rank** — position the target was returned at; `—` means it was not returned at all.
+- **window-20 rank** — diagnostic position with `limit` 20; `—` means that wider call also missed.
 - **overlap** — share of the query's words (>2 chars) that literally appear in the target's title, what, or learned text. 0.00 means the query and the memory have no words in common, so only meaning connects them.
 
-| rank | overlap | class | query | target |
+| window-20 rank | overlap | class | query | target |
 |---|---|---|---|---|
 | 8 | 0.17 | synonym (zero overlap) | slow down and try again when the server says too many requests | Back off and retry on HTTP 429 with jitter |
 

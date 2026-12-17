@@ -7,6 +7,8 @@ on:
       - "formal/lean/**"
       - "internal/store/search*.go"
       - "internal/store/eval*_test.go"
+      - "cmd/droids-mem/session_recall*.go"
+      - "cmd/droids-mem/formal_recall_gate_test.go"
   workflow_dispatch:
 
 permissions:
@@ -36,4 +38,6 @@ jobs:
           tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
           printf '%s\n' "$RUNNER_TEMP/lean-4.21.0-linux/bin" >> "$GITHUB_PATH"
       - name: Check proof and compare the model with Go
-        run: go test -count=1 -tags lean_conformance -run '^TestSearch_Lean' ./internal/store
+        run: |
+          go test -count=1 -tags lean_conformance -run '^TestSearch_Lean' ./internal/store
+          go test -count=1 -tags lean_conformance -run '^TestRecall_LeanGate' ./cmd/droids-mem

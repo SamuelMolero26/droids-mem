@@ -67,16 +67,16 @@ func evalMetricsFixture(t *testing.T) *store.EvalReport {
 func TestEval_SearchMetrics(t *testing.T) {
 	report := evalMetricsFixture(t)
 	wantPairs := []struct {
-		name, resolution string
-		rank             int
+		name, resolution  string
+		rank, defaultRank int
 	}{
-		{"rank-one", "ok", 1},
-		{"rank-five", "ok", 5},
-		{"rank-ten", "ok", 10},
-		{"rank-eleven", "ok", 11},
-		{"resolved-miss", "ok", 0},
-		{"unresolved", "unresolved", 0},
-		{"ambiguous", "ambiguous", 0},
+		{"rank-one", "ok", 1, 1},
+		{"rank-five", "ok", 5, 5},
+		{"rank-ten", "ok", 10, 0},
+		{"rank-eleven", "ok", 11, 0},
+		{"resolved-miss", "ok", 0, 0},
+		{"unresolved", "unresolved", 0, 0},
+		{"ambiguous", "ambiguous", 0, 0},
 	}
 	if got := len(report.Pairs); got != len(wantPairs) {
 		t.Fatalf("len(Pairs) = %d, want %d", got, len(wantPairs))
@@ -84,9 +84,9 @@ func TestEval_SearchMetrics(t *testing.T) {
 	for i, want := range wantPairs {
 		t.Run(want.name, func(t *testing.T) {
 			pair := report.Pairs[i]
-			if pair.Resolution != want.resolution || pair.SearchRank != want.rank {
-				t.Errorf("query %q, title %q: (resolution, rank) = (%q, %d), want (%q, %d)",
-					pair.Query, pair.ExpectTitle, pair.Resolution, pair.SearchRank, want.resolution, want.rank)
+			if pair.Resolution != want.resolution || pair.SearchRank != want.rank || pair.DefaultRank != want.defaultRank {
+				t.Errorf("query %q, title %q: (resolution, rank, default rank) = (%q, %d, %d), want (%q, %d, %d)",
+					pair.Query, pair.ExpectTitle, pair.Resolution, pair.SearchRank, pair.DefaultRank, want.resolution, want.rank, want.defaultRank)
 			}
 		})
 	}
@@ -104,6 +104,9 @@ func TestEval_SearchMetrics(t *testing.T) {
 		{"Recall@5", got.RecallAt5, 2.0 / 5.0},
 		{"Recall@10", got.RecallAt10, 3.0 / 5.0},
 		{"MRR", got.MRR, 153.0 / 550.0},
+		{"default Recall@1", got.DefaultRecallAt1, 1.0 / 5.0},
+		{"default Recall@5", got.DefaultRecallAt5, 2.0 / 5.0},
+		{"default MRR", got.DefaultMRR, 6.0 / 25.0},
 	} {
 		if !(math.Abs(metric.got-metric.want) <= 1e-12) {
 			t.Errorf("%s = %.16g, want %.16g", metric.name, metric.got, metric.want)

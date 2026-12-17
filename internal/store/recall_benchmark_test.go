@@ -335,15 +335,23 @@ func runLoadScenario(t *testing.T, fixtures []store.Fixture) loadResult {
 		if err != nil {
 			t.Fatalf("scoped search: %v", err)
 		}
-		ruleSeen := false
-		for i, r := range resp.Results {
+		for _, r := range resp.Results {
 			if r.Title == q.expect {
 				hit20++
-				if i < 5 {
-					hit5++
-				}
 			}
-			if i < 5 && r.Kind == "user_rule" {
+		}
+		// The default call is its own search (5 results over a 15-candidate
+		// window); the top five of the limit-20 call above is a different shape.
+		def, err := s.Search(ctx, store.SearchRequest{Query: q.query, TaskType: q.taskType})
+		if err != nil {
+			t.Fatalf("scoped default search: %v", err)
+		}
+		ruleSeen := false
+		for _, r := range def.Results {
+			if r.Title == q.expect {
+				hit5++
+			}
+			if r.Kind == "user_rule" {
 				ruleSeen = true
 			}
 		}
@@ -446,20 +454,10 @@ func TestRecallBenchmark(t *testing.T) {
 		}
 	}
 
-	// Regression floors — guard the marketed claim without asserting perfection.
-	// These only catch a real collapse of the paraphrase capability.
-	assertFloor(t, "mem_search recall@5 overall", rep.MemSearch.RecallAt5, 0.95)
-	assertFloor(t, "mem_search MRR overall", rep.MemSearch.MRR, 0.85)
-	if tm := rep.ByType["synonym_hard"]; tm != nil {
-		// Weakest class by construction (zero surface overlap with the target).
-		// Floored only high enough to lock in the column-weighted BM25 gain.
-		assertFloor(t, "synonym_hard recall@5", tm.RecallAt5, 0.90)
-	}
-	if tm := rep.ByType["reorder"]; tm != nil {
-		assertFloor(t, "reorder recall@5", tm.RecallAt5, 0.95)
-	}
-	if tm := rep.ByType["morphological"]; tm != nil {
-		assertFloor(t, "morphological recall@5", tm.RecallAt5, 0.95)
+	// Regression floors guard the real default call. The window-20 metrics
+	// are diagnostics and must not mask a collapse in the 5-result path.
+	for _, check := range benchmarkSearchFloorChecks(rep) {
+		assertFloor(t, check.name, check.got, check.floor)
 	}
 
 	// Load-scenario floors. No floor on load.ctxNoQuery: it documents a known
@@ -471,6 +469,65 @@ func TestRecallBenchmark(t *testing.T) {
 	current := load.protocols[len(load.protocols)-1]
 	assertFloor(t, "load: new protocol topical recall", float64(current.topical)/n, 0.95)
 	assertFloor(t, "load: new protocol rule recall", float64(current.rule)/n, 1.0)
+}
+
+type benchmarkFloorCheck struct {
+	name       string
+	got, floor float64
+}
+
+func benchmarkSearchFloorChecks(rep *store.EvalReport) []benchmarkFloorCheck {
+	checks := []benchmarkFloorCheck{
+		{name: "default mem_search recall@5 overall", got: rep.MemSearch.DefaultRecallAt5, floor: 0.95},
+		{name: "default mem_search MRR overall", got: rep.MemSearch.DefaultMRR, floor: 0.85},
+	}
+	if tm := rep.ByType["synonym_hard"]; tm != nil {
+		// Weakest class by construction (zero surface overlap with the target).
+		// Floored only high enough to lock in the column-weighted BM25 gain.
+		checks = append(checks, benchmarkFloorCheck{
+			name: "default synonym_hard recall@5", got: tm.DefaultRecallAt5, floor: 0.90,
+		})
+	}
+	if tm := rep.ByType["reorder"]; tm != nil {
+		checks = append(checks, benchmarkFloorCheck{
+			name: "default reorder recall@5", got: tm.DefaultRecallAt5, floor: 0.95,
+		})
+	}
+	if tm := rep.ByType["morphological"]; tm != nil {
+		checks = append(checks, benchmarkFloorCheck{
+			name: "default morphological recall@5", got: tm.DefaultRecallAt5, floor: 0.95,
+		})
+	}
+	return checks
+}
+
+func TestBenchmarkSearchFloorsUseDefaultCall(t *testing.T) {
+	report := &store.EvalReport{
+		MemSearch: store.SearchMetrics{
+			RecallAt5:        1,
+			MRR:              1,
+			DefaultRecallAt5: 0.5,
+			DefaultMRR:       0.5,
+		},
+		ByType: map[string]*store.TypeMetrics{
+			"synonym_hard": {RecallAt5: 1, DefaultRecallAt5: 0.5},
+			"reorder":      {RecallAt5: 1, DefaultRecallAt5: 0.5},
+			"morphological": {
+				RecallAt5:        1,
+				DefaultRecallAt5: 0.5,
+			},
+		},
+	}
+
+	checks := benchmarkSearchFloorChecks(report)
+	if len(checks) != 5 {
+		t.Fatalf("floor checks = %d, want 5", len(checks))
+	}
+	for _, check := range checks {
+		if check.got >= check.floor {
+			t.Errorf("%s uses %.2f, want the below-floor default metric", check.name, check.got)
+		}
+	}
 }
 
 func assertFloor(t *testing.T, name string, got, floor float64) {
@@ -512,6 +569,9 @@ func renderBenchmark(rep *store.EvalReport, corpusSize int) string {
 	fmt.Fprintf(&b, "**Queries** — %d, each hand-authored to name exactly one correct memory and "+
 		"worded independently of it.\n\n", rep.TotalPairs)
 
+	fmt.Fprintf(&b, "**Environment** — fresh in-memory SQLite (pure Go, FTS5, porter stemming), deterministic fixtures, no network. "+
+		"The default `mem_search` call has no `limit`: 5 results, reranked from 15 candidates. The window-20 diagnostic uses `limit` 20: "+
+		"20 results, reranked from 60 candidates. Candidates are fetched at 3x the limit.\n\n")
 	fmt.Fprintf(&b, "**Query classes** — how a query is related to its target:\n\n")
 	fmt.Fprintf(&b, "| class | relation to the target's wording |\n|---|---|\n")
 	fmt.Fprintf(&b, "| keyword | shares distinctive terms |\n")
@@ -524,6 +584,7 @@ func renderBenchmark(rep *store.EvalReport, corpusSize int) string {
 	fmt.Fprintf(&b, "| metric | meaning |\n|---|---|\n")
 	fmt.Fprintf(&b, "| recall@1 | target came back first, ahead of every distractor |\n")
 	fmt.Fprintf(&b, "| recall@5 | target came back within the top 5 — `mem_search`'s default page |\n")
+	fmt.Fprintf(&b, "| window 20 | diagnostic only: `limit` 20 reranks up to 60 candidates; its top five is not default recall |\n")
 	fmt.Fprintf(&b, "| MRR | mean reciprocal rank: 1.00 = always first, 0.50 = typically second |\n\n")
 
 	fmt.Fprintf(&b, "## mem_search\n\n")
@@ -535,10 +596,13 @@ func renderBenchmark(rep *store.EvalReport, corpusSize int) string {
 			continue
 		}
 		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s |\n",
-			o.label, tm.N, pct(tm.RecallAt1), pct(tm.RecallAt5), dec(tm.MRR))
+			o.label, tm.N, pct(tm.DefaultRecallAt1), pct(tm.DefaultRecallAt5), dec(tm.DefaultMRR))
 	}
 	fmt.Fprintf(&b, "| overall | %d | %s | %s | %s |\n\n",
-		rep.MemSearch.Scored, pct(rep.MemSearch.RecallAt1), pct(rep.MemSearch.RecallAt5), dec(rep.MemSearch.MRR))
+		rep.MemSearch.Scored, pct(rep.MemSearch.DefaultRecallAt1), pct(rep.MemSearch.DefaultRecallAt5), dec(rep.MemSearch.DefaultMRR))
+	fmt.Fprintf(&b, "Default call: no `limit` (5 results, 15 candidates), unscoped. Window-20 diagnostic, same queries "+
+		"(`limit` 20, 60 candidates): recall@1 %s, recall@5 %s, recall@10 %s, MRR %s.\n\n",
+		pct(rep.MemSearch.RecallAt1), pct(rep.MemSearch.RecallAt5), pct(rep.MemSearch.RecallAt10), dec(rep.MemSearch.MRR))
 
 	fmt.Fprintf(&b, "## mem_context browse tier\n\n")
 	fmt.Fprintf(&b, "`mem_context` returns a bundle, not a ranked list. `browse_hit_rate` is the "+
@@ -551,17 +615,17 @@ func renderBenchmark(rep *store.EvalReport, corpusSize int) string {
 	fmt.Fprintf(&b, "| no query (session-start default) | %s | %d |\n\n",
 		pct(rep.MemContext.BrowseHitRateNoQuery), rep.MemContext.EligiblePairs)
 
-	fmt.Fprintf(&b, "## Misses — target outside `mem_search`'s top 5\n\n")
+	fmt.Fprintf(&b, "## Misses — target absent from default `mem_search`\n\n")
 	misses := searchMisses(rep)
 	if len(misses) == 0 {
 		fmt.Fprintf(&b, "None.\n")
 		return b.String()
 	}
-	fmt.Fprintf(&b, "- **rank** — position the target was returned at; `—` means it was not returned at all.\n")
+	fmt.Fprintf(&b, "- **window-20 rank** — diagnostic position with `limit` 20; `—` means that wider call also missed.\n")
 	fmt.Fprintf(&b, "- **overlap** — share of the query's words (>2 chars) that literally appear in the "+
 		"target's title, what, or learned text. 0.00 means the query and the memory have no words "+
 		"in common, so only meaning connects them.\n\n")
-	fmt.Fprintf(&b, "| rank | overlap | class | query | target |\n")
+	fmt.Fprintf(&b, "| window-20 rank | overlap | class | query | target |\n")
 	fmt.Fprintf(&b, "|---|---|---|---|---|\n")
 	// Label the class the same way the results table does; the raw fixture keys
 	// (synonym_hard, reorder) are internal names and mean nothing to a reader.
@@ -631,12 +695,12 @@ func renderLoad(l loadResult, queries int) string {
 	return b.String()
 }
 
-// searchMisses returns resolved pairs whose target was not in mem_search's top 5,
-// worst rank first (0 = absent from the result set, treated as worst).
+// searchMisses returns resolved pairs absent from the default 5-result call,
+// ordered by their diagnostic window-20 rank (0 = absent there too).
 func searchMisses(rep *store.EvalReport) []store.PairResult {
 	var out []store.PairResult
 	for _, p := range rep.Pairs {
-		if p.Resolution == "ok" && !p.SearchHitAt5 {
+		if p.Resolution == "ok" && p.DefaultRank == 0 {
 			out = append(out, p)
 		}
 	}
@@ -648,6 +712,21 @@ func searchMisses(rep *store.EvalReport) []store.PairResult {
 	}
 	sort.Slice(out, func(i, j int) bool { return rankKey(out[i].SearchRank) > rankKey(out[j].SearchRank) })
 	return out
+}
+
+func TestSearchMissesUsesDefaultCall(t *testing.T) {
+	report := &store.EvalReport{
+		Pairs: []store.PairResult{
+			{Query: "window-only", Resolution: "ok", DefaultRank: 0, SearchRank: 1, SearchHitAt5: true},
+			{Query: "default-hit", Resolution: "ok", DefaultRank: 1, SearchRank: 1, SearchHitAt5: true},
+			{Query: "excluded", Resolution: "unresolved", DefaultRank: 0, SearchRank: 0},
+		},
+	}
+
+	got := searchMisses(report)
+	if len(got) != 1 || got[0].Query != "window-only" {
+		t.Fatalf("default misses = %+v, want only window-only", got)
+	}
 }
 
 func pct(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

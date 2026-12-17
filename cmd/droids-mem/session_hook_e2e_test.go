@@ -162,21 +162,64 @@ func TestE2E_HookStopSilentWhenQuiet(t *testing.T) {
 	}
 }
 
-// UserPromptSubmit: a relevant prior memory is injected as context text.
+// UserPromptSubmit offers a same-project memory once per session.
 func TestE2E_HookUserPromptSubmitInjects(t *testing.T) {
 	home := t.TempDir()
 	db := filepath.Join(t.TempDir(), "mem.db")
-	sess(t, home, db, "save",
-		"--task-type", "crm_upload", "--kind", "error_resolution",
-		"--title", "HubSpot phone field mapping",
-		"--what", "upload failed: field was phone_number",
-		"--learned", "map Phone Number to phone",
-	)
-	out := sessStdin(t, home, db,
-		`{"hook_event_name":"UserPromptSubmit","session_id":"cc-u","prompt":"phone field mapping"}`,
-		"session", "hook")
-	if !strings.Contains(string(out), "phone") {
-		t.Fatalf("expected relevant memory injected, got %q", out)
+	work := t.TempDir()
+	repo := filepath.Join(work, "release-project")
+	checkout := filepath.Join(work, "linked-checkout")
+	git := func(args ...string) {
+		t.Helper()
+		gitArgs := append([]string{"-c", "core.hooksPath=" + filepath.Join(work, "unused-hooks")}, args...)
+		if out, err := exec.Command("git", gitArgs...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q", repo)
+	git("-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+		"-c", "commit.gpgsign=false", "commit", "-qm", "fixture", "--allow-empty")
+	git("-C", repo, "worktree", "add", "-q", "--detach", checkout)
+	nested := filepath.Join(checkout, "workflows")
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	const title = "SLSA provenance for release.yml"
+	const learned = "Request an attestation from the builder before publishing."
+	var relevant struct{ ID string }
+	mustParseJSON(t, sess(t, home, db, "save",
+		"--task-type", "release-project", "--kind", "error_resolution",
+		"--title", title, "--what", "The release workflow lacked provenance.", "--learned", learned), &relevant)
+	const otherTitle = "SLSA provenance settings in release.yml"
+	var unrelated struct{ ID string }
+	mustParseJSON(t, sess(t, home, db, "save",
+		"--task-type", "another-project", "--kind", "error_resolution",
+		"--title", otherTitle,
+		"--what", "A separate project enabled attestations.", "--learned", "Pin the attestation action."), &unrelated)
+
+	const prompt = "SLSA provenance for release.yml"
+	submit := func(cwd, session string) string {
+		t.Helper()
+		payload := fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"cwd":%q,"prompt":%q}`, session, cwd, prompt)
+		return string(sessStdin(t, home, db, payload, "session", "hook"))
+	}
+	out := submit(nested, "cc-linked")
+	for _, want := range []string{relevant.ID, title, "[error_resolution]", "mem_get"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("hook output missing %q: %s", want, out)
+		}
+	}
+	for _, unwanted := range []string{learned, unrelated.ID, otherTitle} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("hook output includes %q: %s", unwanted, out)
+		}
+	}
+	if got := submit(nested, "cc-linked"); got != "" {
+		t.Errorf("repeat injection: %q", got)
+	}
+	if got := submit(work, "cc-unscoped"); got != "" {
+		t.Errorf("injection without repo scope: %q", got)
 	}
 }
 
