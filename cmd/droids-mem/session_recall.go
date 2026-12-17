@@ -90,21 +90,28 @@ func hookRecall(ctx context.Context, s *store.Store, sessionID, taskType, prompt
 	if err != nil {
 		return nil
 	}
+	ranked := selectRecall(resp.Results, func(id string) bool {
+		match, ok := evidence[id]
+		return ok && recallCandidateMatch(match, projectSize)
+	})
+	return recordHookRecall(sessionID, ranked)
+}
 
+// selectRecall preserves search order and anchors the rate to the first eligible hit.
+func selectRecall(hits []store.SearchResult, eligible func(string) bool) []store.SearchResult {
 	var ranked []store.SearchResult
-	for _, hit := range resp.Results {
-		match, ok := evidence[hit.ID]
-		if !ok {
+	for _, hit := range hits {
+		if !eligible(hit.ID) {
 			continue
 		}
-		if recallCandidateMatch(match, projectSize) && (len(ranked) == 0 || -hit.Score >= -ranked[0].Score*recallScoreRate) {
+		if len(ranked) == 0 || -hit.Score >= -ranked[0].Score*recallScoreRate {
 			ranked = append(ranked, hit)
 			if len(ranked) == relevancePullLimit {
 				break
 			}
 		}
 	}
-	return recordHookRecall(sessionID, ranked)
+	return ranked
 }
 
 func recordHookRecall(sessionID string, picks []store.SearchResult) []store.SearchResult {

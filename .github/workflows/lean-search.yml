@@ -1,14 +1,8 @@
 name: Lean Search contract
 
 on:
+  # Always report a status, even when a PR only changes a bridge dependency.
   pull_request:
-    paths:
-      - ".github/workflows/lean-search.yml"
-      - "formal/lean/**"
-      - "internal/store/search*.go"
-      - "internal/store/eval*_test.go"
-      - "cmd/droids-mem/session_recall*.go"
-      - "cmd/droids-mem/formal_recall_gate_test.go"
   workflow_dispatch:
 
 permissions:
@@ -37,7 +31,7 @@ jobs:
             | sha256sum --check
           tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
           printf '%s\n' "$RUNNER_TEMP/lean-4.21.0-linux/bin" >> "$GITHUB_PATH"
-      - name: Check proof and compare the model with Go
-        run: |
-          go test -count=1 -tags lean_conformance -run '^TestSearch_Lean' ./internal/store
-          go test -count=1 -tags lean_conformance -run '^TestRecall_LeanGate' ./cmd/droids-mem
+      - name: Audit proofs and require Go conformance
+        run: python3 formal/verify.py
+      - name: Verify recall guards reject deliberate defects in a temporary copy
+        run: python3 -u formal/mutations.py
