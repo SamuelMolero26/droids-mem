@@ -116,6 +116,43 @@ func TestSearch_LeanMetrics(t *testing.T) {
 	}
 }
 
+// The default call (no limit) is scored by the same model as the window-20
+// diagnostic, over the same fixtures.
+func TestSearch_LeanDefaultMetrics(t *testing.T) {
+	report := evalMetricsFixture(t)
+	args := make([]string, 0, len(report.Pairs))
+	for _, row := range report.Pairs {
+		if row.Resolution == "ok" {
+			args = append(args, strconv.Itoa(row.DefaultRank))
+		} else {
+			args = append(args, "excluded")
+		}
+	}
+	got := report.MemSearch
+	scores := runSearchLeanModel(t, "SearchMetrics.lean", args)
+	if len(scores) != 5 || scores[0] != strconv.Itoa(got.Scored) {
+		t.Fatalf("Lean metrics = %q, want five values and scored count %d", scores, got.Scored)
+	}
+	for i, metric := range []struct {
+		name string
+		got  float64
+	}{
+		{"default Recall@1", got.DefaultRecallAt1},
+		{"default Recall@5", got.DefaultRecallAt5},
+		{"default MRR", got.DefaultMRR},
+	} {
+		idx := []int{1, 2, 4}[i]
+		exact, ok := new(big.Rat).SetString(scores[idx])
+		if !ok {
+			t.Fatalf("parse Lean %s: %q", metric.name, scores[idx])
+		}
+		want, _ := exact.Float64()
+		if math.IsNaN(metric.got) || math.Abs(metric.got-want) > 1e-12 {
+			t.Errorf("%s = %g, want Lean %s", metric.name, metric.got, exact.RatString())
+		}
+	}
+}
+
 func runSearchLeanModel(t *testing.T, model string, args []string) []string {
 	t.Helper()
 	path := filepath.Join("..", "..", "formal", "lean", model)
