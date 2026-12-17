@@ -3,6 +3,12 @@ name: Lean Search contract
 on:
   # Always report a status, even when a PR only changes a bridge dependency.
   pull_request:
+  # Re-verify the integration branches after merge; a PR check is a snapshot
+  # of the branch tip, not of develop once it lands.
+  push:
+    branches:
+      - main
+      - develop
   workflow_dispatch:
 
 permissions:
