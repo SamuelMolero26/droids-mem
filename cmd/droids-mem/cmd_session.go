@@ -78,10 +78,8 @@ const DefaultRelevanceFloor = 0.3
 // relevancePullLimit caps how many prior memories a single prompt may surface.
 const relevancePullLimit = 3
 
-// newSessionPullCmd is the relevance-gated recall enforcement (ADR-0016 pt 8):
-// the UserPromptSubmit hook runs it over the prompt text so prior memories about
-// the current task surface automatically — but only above a relevance floor, and
-// each memory at most once per session. Below the floor it returns nothing.
+// newSessionPullCmd exposes prompt recall with an operator-specified overlap
+// floor. The automatic UserPromptSubmit hook uses hookRecall.
 func newSessionPullCmd(a *app) *cobra.Command {
 	var ccID, query, format string
 	var floor float64

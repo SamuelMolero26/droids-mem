@@ -28,7 +28,7 @@ dispatches on `hook_event_name`:
 | `SessionEnd` | flush the staged summary if the gate passes; clear sentinels |
 | `SessionStart` | flush orphaned summaries from crashed runs, then inject graph-first context |
 | `SubagentStart` | inject the same graph-first context into built-in subagents |
-| `UserPromptSubmit` | inject relevant prior memories above a floor, deduped |
+| `UserPromptSubmit` | offer up to three relevant project memory titles with IDs, once each per session |
 
 Composition (the model-judgment half of the intake gate) lives in
 [`session-memory.md`](./session-memory.md) — added to your `CLAUDE.md` by the
@@ -44,14 +44,20 @@ result verification, and fail-open fallback when graph tooling is unavailable.
 1. Start a session; make ≥3 edits; end it.
 2. `droids-mem recent-sessions` → your auto-summary appears (`origin=auto`,
    `task_type=claude_session`).
-3. Start a new session and ask about prior work → relevant memories are injected.
+3. Save a memory with the Git repository name as its `task_type`. Start a new
+   session in that repository and ask about the topic. A relevant memory can
+   appear as a title and ID that the agent can open with `mem_get`.
 
 ## Notes
-- The hook JSON field names (`session_id`, `prompt`, `tool_name`) follow the
+- The hook JSON field names (`session_id`, `cwd`, `prompt`, `tool_name`) follow the
   Claude Code hooks spec; verify against your version.
 - Every hook path **fails open** — a memory hiccup never breaks your session.
-- The relevance **floor** (default `0.3` — at least ~a third of the prompt's
-  meaningful tokens must appear in the memory) is tunable via
-  `session pull --floor`; provisional until the T1.2 recall eval lands
-  (ADR-0016 open item). Search terms are OR-joined, so without the floor a
-  memory sharing one common word with the prompt would be injected.
+- Automatic recall uses the Git repository from the hook working directory.
+  Linked worktrees share the repository's memory bucket. Use `session stage
+  --task-type <repo-name>` to save a session summary in that bucket. The hook
+  is silent outside a Git repository. `session pull --floor` still exposes
+  the manual relevance floor (default `0.3`).
+- The hook drops common English and Spanish filler. An explicit issue reference
+  such as `#232` looks up that reference in the project bucket. Other prompts
+  use full-text search, with rare title matches and corroborating terms carrying
+  more weight than common words.

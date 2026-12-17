@@ -1,0 +1,147 @@
+package main
+
+import (
+	"context"
+	"strings"
+	"unicode"
+
+	"github.com/samuelmolero26/droids-mem/internal/state"
+	"github.com/samuelmolero26/droids-mem/internal/store"
+)
+
+const (
+	recallTermLimit = 64
+	// Rates from the labelled issue 232 prompt replay. Count either a rare
+	// title match or two corroborating terms. The BM25 comparison is within
+	// one query, since raw scores from different queries aren't comparable.
+	recallTitleRate = 0.02
+	recallTermRate  = 0.20
+	recallScoreRate = 0.75
+)
+
+var recallStopWords = func() map[string]bool {
+	words := strings.Fields(`the and for with that this from into not but are was were has have had you your our its it's
+	can could should would will shall may might must does did done doing how what when where which who whom why then than
+	them they their there here about after before over under out off again once only own same too very just also any all each
+	few more most other some such nor now get got let lets make made use used using want need needs like one two new via per
+	yes she him her his hers been being because while until against between through during both explain tell show give pull
+	please me my we us do is in on of to a an or if so no as at by be it
+	el la los las un una unos unas de del al a y e o u que qué como cómo para por con sin en es son esto esta este ese esa eso
+	lo le les se me mi tu su sus nos yo vos ya no si sí mas más muy hay fue ser estar está podes podés puedes podemos
+	traerme explicarme explicame decime dame funciona empezar cuando cuándo donde dónde cual cuál cada hace falta antes mis uno`)
+	set := make(map[string]bool, len(words))
+	for _, word := range words {
+		set[word] = true
+	}
+	return set
+}()
+
+func recallTerms(prompt string) (terms, issues []string) {
+	seen := make(map[string]bool)
+	for _, word := range strings.Fields(strings.ToLower(prompt)) {
+		term := strings.Trim(word, ".,:;?!'()\"[]{}<>@`¿¡")
+		if !seen[term] && !recallStopWords[term] && strings.ContainsFunc(term, func(r rune) bool {
+			return unicode.IsLetter(r) || unicode.IsDigit(r)
+		}) {
+			seen[term] = true
+			if isRecallIssue(term) {
+				if len(issues) < recallTermLimit {
+					issues = append(issues, term)
+				}
+			} else {
+				terms = append(terms, term)
+			}
+		}
+	}
+	if len(terms) > recallTermLimit {
+		// Retain the opening context and the request that often follows a paste.
+		terms = append(terms[:recallTermLimit/2], terms[len(terms)-recallTermLimit/2:]...)
+	}
+	return terms, issues
+}
+
+func hookRecall(ctx context.Context, s *store.Store, sessionID, taskType, prompt string) []store.SearchResult {
+	taskType = strings.ToLower(strings.TrimSpace(taskType))
+	terms, issues := recallTerms(prompt)
+	if taskType == "" || len(terms)+len(issues) == 0 {
+		return nil
+	}
+	injected, err := state.InjectedSet(sessionID)
+	if err != nil {
+		return nil // state is required to prevent repeating a suggestion
+	}
+	if len(issues) != 0 {
+		picks, err := s.RecallIssues(ctx, taskType, issues, injected, relevancePullLimit)
+		if err != nil {
+			return nil
+		}
+		return recordHookRecall(sessionID, picks)
+	}
+	resp, err := s.Search(ctx, store.SearchRequest{
+		Query: strings.Join(terms, " "), TaskType: taskType, Limit: maxRelevanceCandidates,
+	})
+	if err != nil || len(resp.Results) == 0 {
+		return nil // recall is best-effort and must never block the prompt
+	}
+	ids := make([]string, 0, len(resp.Results))
+	for _, hit := range resp.Results {
+		if !injected[hit.ID] {
+			ids = append(ids, hit.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	projectSize, evidence, err := s.RecallEvidence(ctx, taskType, terms, ids)
+	if err != nil {
+		return nil
+	}
+
+	var ranked []store.SearchResult
+	for _, hit := range resp.Results {
+		match, ok := evidence[hit.ID]
+		if !ok {
+			continue
+		}
+		if recallCandidateMatch(match, projectSize) && (len(ranked) == 0 || -hit.Score >= -ranked[0].Score*recallScoreRate) {
+			ranked = append(ranked, hit)
+			if len(ranked) == relevancePullLimit {
+				break
+			}
+		}
+	}
+	return recordHookRecall(sessionID, ranked)
+}
+
+func recordHookRecall(sessionID string, picks []store.SearchResult) []store.SearchResult {
+	ids := make([]string, 0, len(picks))
+	for _, hit := range picks {
+		ids = append(ids, hit.ID)
+	}
+	if err := state.RecordInjected(sessionID, ids); err != nil {
+		return nil // do not surface suggestions that could be repeated
+	}
+	return picks
+}
+
+func recallCandidateMatch(matches []store.RecallTermMatch, projectSize int) bool {
+	var supporting int
+	var rareTitle, singletonTitle bool
+	for _, match := range matches {
+		frequency := float64(match.Documents) / float64(projectSize)
+		if frequency <= recallTermRate {
+			supporting++
+		}
+		rareTitle = rareTitle || match.InTitle && frequency <= recallTitleRate
+		singletonTitle = singletonTitle || match.InTitle && match.Documents == 1
+	}
+	// In projects with fewer than 50 memories no term can reach 2%. A unique
+	// title word still needs another matching word when the sample is that small.
+	return rareTitle || supporting >= 2 || projectSize < 50 && singletonTitle && len(matches) >= 2
+}
+
+func isRecallIssue(term string) bool {
+	return len(term) > 1 && term[0] == '#' && !strings.ContainsFunc(term[1:], func(r rune) bool {
+		return r < '0' || r > '9'
+	})
+}

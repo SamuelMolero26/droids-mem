@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/samuelmolero26/droids-mem/internal/state"
+	"github.com/samuelmolero26/droids-mem/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -15,6 +19,7 @@ import (
 type hookInput struct {
 	HookEventName string `json:"hook_event_name"`
 	SessionID     string `json:"session_id"`
+	CWD           string `json:"cwd"`
 	Prompt        string `json:"prompt"`
 	ToolName      string `json:"tool_name"`
 	// ToolInput is the tool's argument object; only the file-path fields matter
@@ -123,15 +128,51 @@ func newSessionHookCmd(a *app) *cobra.Command {
 			case "subagentstart":
 				emitGraphContext(cmd.OutOrStdout(), "SubagentStart")
 			case "userpromptsubmit":
-				if in.SessionID != "" && strings.TrimSpace(in.Prompt) != "" {
-					if s, err := a.store(); err == nil {
-						writeRelevanceText(relevancePull(cmd.Context(), s, in.SessionID, in.Prompt, DefaultRelevanceFloor))
-					}
+				if in.SessionID == "" || strings.TrimSpace(in.Prompt) == "" {
+					return nil
+				}
+				project := hookProject(cmd.Context(), in.CWD)
+				if project == "" {
+					return nil
+				}
+				if s, err := a.store(); err == nil {
+					writeHookRelevance(cmd.OutOrStdout(), hookRecall(cmd.Context(), s, in.SessionID, project, in.Prompt))
 				}
 			}
 			return nil
 		},
 	}
+}
+
+// hookProject returns the task_type used for memories saved under the repo's
+// name. Linked worktrees share the main checkout's common .git directory.
+func hookProject(ctx context.Context, cwd string) string {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	cmd.Dir = cwd
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	root, common, ok := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	if !ok || !filepath.IsAbs(root) || !filepath.IsAbs(common) {
+		return ""
+	}
+	if filepath.Base(common) == ".git" {
+		root = filepath.Dir(common)
+	}
+	return filepath.Base(root)
+}
+
+func writeHookRelevance(w io.Writer, results []store.SearchResult) {
+	if len(results) == 0 {
+		return
+	}
+	var b strings.Builder
+	b.WriteString("Possibly relevant project memories. Open with mem_get if helpful.\n")
+	for _, r := range results {
+		fmt.Fprintf(&b, "- %s [%s] %s\n", r.ID, r.Kind, r.Title)
+	}
+	_, _ = io.WriteString(w, b.String())
 }
 
 func emitGraphContext(w io.Writer, event string) {
