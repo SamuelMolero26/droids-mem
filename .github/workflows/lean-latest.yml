@@ -1,0 +1,55 @@
+name: Lean latest probe
+
+# Nightly forward-compat probe, fuzz-style: lean-search.yml proves the specs
+# on the pinned Lean 4.37.1; this job only flags upstream drift early. A
+# failure here is a to-fix signal for the pin bump, never a merge gate.
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  # Schedules fire only once this file is on main; the code worth probing is develop.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-latest-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean-latest:
+    name: Lean latest (forward-compat probe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event_name == 'schedule' && 'develop' || '' }}
+      - name: Set up latest Lean
+        run: |
+          tag=$(curl --fail --silent --show-error --location --output /dev/null \
+            --write-out '%{url_effective}' \
+            https://github.com/leanprover/lean4/releases/latest \
+            | sed 's|.*/tag/||')
+          archive="$RUNNER_TEMP/lean-${tag#v}-linux.tar.zst"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            "https://github.com/leanprover/lean4/releases/download/$tag/lean-${tag#v}-linux.tar.zst"
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+          lean_bin=$(echo "$RUNNER_TEMP"/lean-*-linux/bin)
+          echo "$lean_bin" >> "$GITHUB_PATH"
+          "$lean_bin/lean" --version
+      - name: Compile audit harness and specs under latest Lean
+        run: |
+          lean --root=formal -o "$RUNNER_TEMP/Audit.olean" formal/Audit.lean
+          for spec in formal/lean/*.lean; do
+            module=$(basename "$spec" .lean)
+            lean -DwarningAsError=true --root=formal/lean \
+              -o "$RUNNER_TEMP/$module.olean" "$spec"
+            # Mirror verify.py's audit step: compiling the harness is not
+            # enough if latest Lean changed the module-data APIs it reads.
+            printf 'import Audit\nimport %s\n#audit %s\n' "$module" "$module" \
+              | LEAN_PATH="$RUNNER_TEMP" lean --stdin
+          done

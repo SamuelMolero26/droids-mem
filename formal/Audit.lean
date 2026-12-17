@@ -8,7 +8,7 @@ elab "#audit " mod:ident : command => do
   let env ← getEnv
   let some idx := env.getModuleIdx? mod.getId
     | throwError "missing module {mod.getId}"
-  let mut count := 0
+  let mut count : Nat := 0
   for decl in env.header.moduleData[idx]!.constants do
     -- Code generation emits unsafe internal placeholders for specialized loops.
     -- These cannot justify a safe theorem. Audit theorem dependencies regardless.

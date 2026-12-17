@@ -1,4 +1,4 @@
-"""Run from the repo root with Lean 4.21.0 on PATH."""
+"""Run from the repo root with Lean 4.37.1 on PATH."""
 
 import json
 import os
