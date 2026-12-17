@@ -56,6 +56,10 @@ def check(root):
            "magnitude,eligible", "TestRecall_LeanSelection")
     reject(root, hook, "recallScoreRate = 0.75", "recallScoreRate = 0.50",
            "magnitude,eligible", "TestRecall_LeanSelection")
+    # Float64 multiplication rounds across the exact cutoff on boundary cases.
+    reject(root, hook, "meetsRelativeRate(ranked[0].Score, hit.Score)",
+           "-hit.Score >= -ranked[0].Score*recallScoreRate",
+           "magnitude,eligible", "TestRecall_LeanSelection")
     reject(root, hook, "if !injected[hit.ID] {", "if true {",
            "recall for", "TestHookRecallTaskEvidence")
     reject(root, "internal/store/eval_engine_test.go", "pr.DefaultRank = defRank",
