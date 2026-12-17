@@ -8,6 +8,7 @@ on:
       - "internal/store/search*.go"
       - "internal/store/eval*_test.go"
       - "cmd/droids-mem/session_recall*.go"
+      - "cmd/droids-mem/formal_recall_gate_test.go"
   workflow_dispatch:
 
 permissions:

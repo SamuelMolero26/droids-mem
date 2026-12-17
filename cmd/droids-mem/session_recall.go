@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/samuelmolero26/droids-mem/internal/state"
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -14,8 +15,6 @@ const (
 	// Rates from the labelled issue 232 prompt replay. Count either a rare
 	// title match or two corroborating terms. The BM25 comparison is within
 	// one query, since raw scores from different queries aren't comparable.
-	recallTitleRate = 0.02
-	recallTermRate  = 0.20
 	recallScoreRate = 0.75
 )
 
@@ -37,20 +36,15 @@ var recallStopWords = func() map[string]bool {
 }()
 
 func recallTerms(prompt string) (terms, issues []string) {
+	scrubbed, issues := recallIssueReferences(strings.ToLower(prompt))
 	seen := make(map[string]bool)
-	for _, word := range strings.Fields(strings.ToLower(prompt)) {
+	for _, word := range strings.Fields(scrubbed) {
 		term := strings.Trim(word, ".,:;?!'()\"[]{}<>@`¿¡")
 		if !seen[term] && !recallStopWords[term] && strings.ContainsFunc(term, func(r rune) bool {
 			return unicode.IsLetter(r) || unicode.IsDigit(r)
 		}) {
 			seen[term] = true
-			if isRecallIssue(term) {
-				if len(issues) < recallTermLimit {
-					issues = append(issues, term)
-				}
-			} else {
-				terms = append(terms, term)
-			}
+			terms = append(terms, term)
 		}
 	}
 	if len(terms) > recallTermLimit {
@@ -128,11 +122,11 @@ func recallCandidateMatch(matches []store.RecallTermMatch, projectSize int) bool
 	var supporting int
 	var rareTitle, singletonTitle bool
 	for _, match := range matches {
-		frequency := float64(match.Documents) / float64(projectSize)
-		if frequency <= recallTermRate {
+		// Exact integer forms of the 2% and 20% rates, mirroring RecallGate.lean.
+		if match.Documents <= projectSize/5 {
 			supporting++
 		}
-		rareTitle = rareTitle || match.InTitle && frequency <= recallTitleRate
+		rareTitle = rareTitle || match.InTitle && match.Documents <= projectSize/50
 		singletonTitle = singletonTitle || match.InTitle && match.Documents == 1
 	}
 	// In projects with fewer than 50 memories no term can reach 2%. A unique
@@ -140,8 +134,45 @@ func recallCandidateMatch(matches []store.RecallTermMatch, projectSize int) bool
 	return rareTitle || supporting >= 2 || projectSize < 50 && singletonTitle && len(matches) >= 2
 }
 
-func isRecallIssue(term string) bool {
-	return len(term) > 1 && term[0] == '#' && !strings.ContainsFunc(term[1:], func(r rune) bool {
-		return r < '0' || r > '9'
-	})
+// recallIssueReferences scans the complete prompt for #digits references
+// bounded by non-word characters, so punctuation-delimited forms such as
+// "issue:#232" and "#232/#293" keep their exact identity. Valid references
+// are removed from the scrubbed prompt so they cannot leak into term search.
+func recallIssueReferences(prompt string) (string, []string) {
+	seen := make(map[string]bool)
+	var issues []string
+	var scrubbed strings.Builder
+	scrubbed.Grow(len(prompt))
+	for offset := 0; offset < len(prompt); {
+		relative := strings.IndexByte(prompt[offset:], '#')
+		if relative < 0 {
+			scrubbed.WriteString(prompt[offset:])
+			break
+		}
+		start := offset + relative
+		end := start + 1
+		for end < len(prompt) && prompt[end] >= '0' && prompt[end] <= '9' {
+			end++
+		}
+		before, _ := utf8.DecodeLastRuneInString(prompt[:start])
+		after, _ := utf8.DecodeRuneInString(prompt[end:])
+		if end == start+1 || recallWordRune(before) || before == '#' || recallWordRune(after) {
+			scrubbed.WriteString(prompt[offset : start+1])
+			offset = start + 1
+			continue
+		}
+		scrubbed.WriteString(prompt[offset:start])
+		scrubbed.WriteByte(' ')
+		issue := prompt[start:end]
+		if !seen[issue] && len(issues) < recallTermLimit {
+			seen[issue] = true
+			issues = append(issues, issue)
+		}
+		offset = end
+	}
+	return scrubbed.String(), issues
+}
+
+func recallWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || r == '_'
 }

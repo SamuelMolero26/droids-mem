@@ -16,8 +16,8 @@ import (
 // go test -tags lean_conformance -run '^TestRecall_LeanGate' ./cmd/droids-mem
 //
 // Go's recallCandidateMatch must agree with formal/lean/RecallGate.lean on every
-// project size and match list in the grid. Sizes and document counts sit on the
-// 2% and 20% boundaries, where float division could diverge from exact fractions.
+// project size and match list in the grid. Both use exact integer comparisons
+// at the 2% and 20% boundaries, so any drift fails here.
 func TestRecall_LeanGate(t *testing.T) {
 	var palette []store.RecallTermMatch
 	for _, docs := range []int{1, 2, 5, 10, 50} {

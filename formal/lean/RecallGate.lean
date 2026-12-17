@@ -5,8 +5,9 @@ set_option warningAsError true
 -- Hook recall gate (recallCandidateMatch in cmd/droids-mem/session_recall.go).
 -- Rates are exact fractions: 0.02 = 1/50 (rare title word), 0.20 = 1/5
 -- (corroborating word). A term is "rare" when docs * 50 <= size, and
--- "supporting" when docs * 5 <= size. Go's float division is outside this model;
--- the conformance test checks the two agree on a grid.
+-- "supporting" when docs * 5 <= size. Go mirrors this with the exact integer
+-- comparisons docs <= size/50 and docs <= size/5; the conformance test checks
+-- the two agree on a grid.
 structure Match where
   docs : Nat
   inTitle : Bool

@@ -26,6 +26,27 @@ func TestRecallTermsPreserveRequestAroundLongPrompt(t *testing.T) {
 	}
 }
 
+func TestRecallTermsExtractIssueReferencesFromCompletePrompt(t *testing.T) {
+	tests := []struct {
+		name   string
+		prompt string
+		want   []string
+	}{
+		{name: "colon", prompt: "review issue:#232", want: []string{"#232"}},
+		{name: "parentheses", prompt: "review (#232)", want: []string{"#232"}},
+		{name: "slash and duplicate", prompt: "compare #232/#293 with #232", want: []string{"#232", "#293"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, got := recallTerms(tt.prompt)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("issues = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHookRecallTaskEvidence(t *testing.T) {
 	t.Setenv("DROIDS_MEM_HOME", t.TempDir())
 	conn, err := sql.Open("sqlite", ":memory:")
@@ -70,6 +91,7 @@ func TestHookRecallTaskEvidence(t *testing.T) {
 	add("project", "Version 232", "Unrelated version", "Keep the archive")
 	add("project", "Known decision #2320", "Different decision", "Use global checks")
 	check("reference", "¿Qué decidimos sobre #232?", ref)
+	check("reference-colon", "issue:#232", ref)
 
 	buried := add("project", "Decision from release planning", "Recorded for issue #991", "Build release artifacts in CI")
 	for i := range 14 {

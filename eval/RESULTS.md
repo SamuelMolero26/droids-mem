@@ -59,12 +59,12 @@ A pair is **eligible** when its target is structurally reachable there: a browse
 | with query | 100% | 33 |
 | no query (session-start default) | 100% | 33 |
 
-## Misses — target outside `mem_search`'s top 5
+## Misses — target absent from default `mem_search`
 
-- **rank** — position the target was returned at; `—` means it was not returned at all.
+- **window-20 rank** — diagnostic position with `limit` 20; `—` means that wider call also missed.
 - **overlap** — share of the query's words (>2 chars) that literally appear in the target's title, what, or learned text. 0.00 means the query and the memory have no words in common, so only meaning connects them.
 
-| rank | overlap | class | query | target |
+| window-20 rank | overlap | class | query | target |
 |---|---|---|---|---|
 | 8 | 0.17 | synonym (zero overlap) | slow down and try again when the server says too many requests | Back off and retry on HTTP 429 with jitter |
 

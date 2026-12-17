@@ -120,6 +120,17 @@ func TestSearch_LeanMetrics(t *testing.T) {
 // diagnostic, over the same fixtures.
 func TestSearch_LeanDefaultMetrics(t *testing.T) {
 	report := evalMetricsFixture(t)
+	// The fixture must distinguish the default page from the window-20
+	// diagnostic, or Lean would validate ranks from the wrong call.
+	distinguishes := false
+	for _, row := range report.Pairs {
+		if row.Resolution == "ok" && row.SearchRank > 5 && row.DefaultRank == 0 {
+			distinguishes = true
+		}
+	}
+	if !distinguishes {
+		t.Fatalf("fixture no longer distinguishes default ranks from window-20 ranks: %+v", report.Pairs)
+	}
 	args := make([]string, 0, len(report.Pairs))
 	for _, row := range report.Pairs {
 		if row.Resolution == "ok" {
