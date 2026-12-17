@@ -43,8 +43,9 @@ type PairResult struct {
 	Query              string  `json:"query"`
 	ExpectTitle        string  `json:"expect_title"`
 	Type               string  `json:"type"`
-	Resolution         string  `json:"resolution"`  // ok | unresolved | ambiguous
-	SearchRank         int     `json:"search_rank"` // 1-based position in mem_search results, 0 if absent
+	Resolution         string  `json:"resolution"`   // ok | unresolved | ambiguous
+	SearchRank         int     `json:"search_rank"`  // 1-based position in a limit-20 mem_search window (diagnostic), 0 if absent
+	DefaultRank        int     `json:"default_rank"` // 1-based position in the default mem_search call (limit 5), 0 if absent
 	SearchHitAt5       bool    `json:"search_hit_at_5"`
 	SearchHitAt10      bool    `json:"search_hit_at_10"`
 	ContextEligible    bool    `json:"context_eligible"`
@@ -56,12 +57,19 @@ type PairResult struct {
 // SearchMetrics scores mem_search: a ranked top-k list, so recall@k and MRR
 // both carry signal. Scored counts only resolved ("ok") pairs. recall@1 is the
 // harshest headline — the right memory returned first, ahead of every distractor.
+//
+// The RecallAt*/MRR fields score a limit-20 window (candidates reranked up to
+// 60): a top-five read from it is NOT default recall. The Default* fields score
+// the call an agent actually makes, with no limit.
 type SearchMetrics struct {
-	RecallAt1  float64 `json:"recall_at_1"`
-	RecallAt5  float64 `json:"recall_at_5"`
-	RecallAt10 float64 `json:"recall_at_10"`
-	MRR        float64 `json:"mrr"`
-	Scored     int     `json:"scored"`
+	RecallAt1        float64 `json:"recall_at_1"`
+	RecallAt5        float64 `json:"recall_at_5"`
+	RecallAt10       float64 `json:"recall_at_10"`
+	MRR              float64 `json:"mrr"`
+	DefaultRecallAt1 float64 `json:"default_recall_at_1"`
+	DefaultRecallAt5 float64 `json:"default_recall_at_5"`
+	DefaultMRR       float64 `json:"default_mrr"`
+	Scored           int     `json:"scored"`
 }
 
 // ContextMetrics scores mem_context's browse tier: a fixed bundle, so a binary
@@ -83,17 +91,24 @@ type ContextMetrics struct {
 // TypeMetrics breaks recall down by paraphrase class — the only way to see that
 // synonyms specifically are the gap, not phrasing in general (ADR-0025).
 type TypeMetrics struct {
-	RecallAt1     float64 `json:"recall_at_1"`     // mem_search, over resolved pairs of this type
-	RecallAt5     float64 `json:"recall_at_5"`     // mem_search, over resolved pairs of this type
-	MRR           float64 `json:"mrr"`             // mem_search, over resolved pairs of this type
-	BrowseHitRate float64 `json:"browse_hit_rate"` // mem_context, over eligible pairs of this type
-	N             int     `json:"n"`               // resolved pairs of this type
-	EligibleN     int     `json:"eligible_n"`      // mem_context-eligible pairs of this type
+	RecallAt1 float64 `json:"recall_at_1"` // mem_search, over resolved pairs of this type
+	RecallAt5 float64 `json:"recall_at_5"` // mem_search, over resolved pairs of this type
+	MRR       float64 `json:"mrr"`         // mem_search, over resolved pairs of this type
+	// Default* score the default call (no limit); the fields above score window 20.
+	DefaultRecallAt1 float64 `json:"default_recall_at_1"`
+	DefaultRecallAt5 float64 `json:"default_recall_at_5"`
+	DefaultMRR       float64 `json:"default_mrr"`
+	BrowseHitRate    float64 `json:"browse_hit_rate"` // mem_context, over eligible pairs of this type
+	N                int     `json:"n"`               // resolved pairs of this type
+	EligibleN        int     `json:"eligible_n"`      // mem_context-eligible pairs of this type
 
 	// unexported accumulators (json-ignored); folded into the rates above.
 	recallHit1 int
 	recallHit5 int
 	mrrSum     float64
+	defHit1    int
+	defHit5    int
+	defMRRSum  float64
 	browseHits int
 }
 
@@ -124,7 +139,8 @@ func (s *Store) Eval(ctx context.Context, fixtures []Fixture) (*EvalReport, erro
 
 	// Running tallies (floats derived once at the end).
 	var searchHit1, searchHit5, searchHit10, contextHit, contextHitNoQuery, eligible int
-	var mrrSum float64
+	var mrrSum, defMRR float64
+	var defHit1, defHit5 int
 
 	for _, f := range fixtures {
 		pr := PairResult{
@@ -163,6 +179,23 @@ func (s *Store) Eval(ctx context.Context, fixtures []Fixture) (*EvalReport, erro
 			return nil, err
 		}
 		pr.SearchRank = rank
+
+		defRank, err := s.defaultRank(ctx, f.Query, target.ID)
+		if err != nil {
+			return nil, err
+		}
+		pr.DefaultRank = defRank
+		if defRank > 0 {
+			defMRR += 1.0 / float64(defRank)
+			tm.defMRRSum += 1.0 / float64(defRank)
+			tm.defHit5++ // the default page is 5, so any hit is within the top five
+			defHit5++
+			if defRank == 1 {
+				defHit1++
+				tm.defHit1++
+			}
+		}
+
 		if rank > 0 {
 			rr := 1.0 / float64(rank)
 			mrrSum += rr
@@ -217,6 +250,9 @@ func (s *Store) Eval(ctx context.Context, fixtures []Fixture) (*EvalReport, erro
 		rep.MemSearch.RecallAt5 = ratio(searchHit5, scored)
 		rep.MemSearch.RecallAt10 = ratio(searchHit10, scored)
 		rep.MemSearch.MRR = mrrSum / float64(scored)
+		rep.MemSearch.DefaultRecallAt1 = ratio(defHit1, scored)
+		rep.MemSearch.DefaultRecallAt5 = ratio(defHit5, scored)
+		rep.MemSearch.DefaultMRR = defMRR / float64(scored)
 	}
 	rep.MemContext.EligiblePairs = eligible
 	rep.MemContext.BrowseHitRate = ratio(contextHit, eligible)
@@ -229,6 +265,11 @@ func (s *Store) Eval(ctx context.Context, fixtures []Fixture) (*EvalReport, erro
 			tm.MRR = tm.mrrSum / float64(tm.N)
 		}
 		tm.BrowseHitRate = ratio(tm.browseHits, tm.EligibleN)
+		tm.DefaultRecallAt1 = ratio(tm.defHit1, tm.N)
+		tm.DefaultRecallAt5 = ratio(tm.defHit5, tm.N)
+		if tm.N > 0 {
+			tm.DefaultMRR = tm.defMRRSum / float64(tm.N)
+		}
 	}
 
 	return rep, nil
@@ -256,6 +297,21 @@ func (s *Store) resolveTarget(ctx context.Context, title string) (*Memory, strin
 // (up to maxSearchLimit results), or 0 if it never appears.
 func (s *Store) searchRank(ctx context.Context, query, targetID string) (int, error) {
 	resp, err := s.Search(ctx, SearchRequest{Query: query, Limit: maxSearchLimit})
+	if err != nil {
+		return 0, err
+	}
+	for i, r := range resp.Results {
+		if r.ID == targetID {
+			return i + 1, nil
+		}
+	}
+	return 0, nil
+}
+
+// defaultRank is searchRank for the call an agent makes by default: no limit,
+// so the 5-result page over a 15-candidate window.
+func (s *Store) defaultRank(ctx context.Context, query, targetID string) (int, error) {
+	resp, err := s.Search(ctx, SearchRequest{Query: query})
 	if err != nil {
 		return 0, err
 	}
