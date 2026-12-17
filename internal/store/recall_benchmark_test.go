@@ -463,6 +463,7 @@ func TestRecallBenchmark(t *testing.T) {
 	// Load-scenario floors. No floor on load.ctxNoQuery: it documents a known
 	// collapse (the no-query bundle ranks by recency), not a capability to guard.
 	assertFloor(t, "load: mem_context with query", load.ctxQuery, 0.95)
+	assertFloor(t, "load: scoped default mem_search recall@5", load.scoped5, 0.95)
 	assertFloor(t, "load: scoped mem_search recall@20", load.scoped20, 0.95)
 	assertFloor(t, "load: rule recall via mem_context", load.ruleContext, 1.0)
 	n := float64(len(benchQueries))

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"math"
+	"math/big"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -90,21 +92,44 @@ func hookRecall(ctx context.Context, s *store.Store, sessionID, taskType, prompt
 	if err != nil {
 		return nil
 	}
+	ranked := selectRecall(resp.Results, func(id string) bool {
+		match, ok := evidence[id]
+		return ok && recallCandidateMatch(match, projectSize)
+	})
+	return recordHookRecall(sessionID, ranked)
+}
 
+// selectRecall preserves search order and anchors the rate to the first eligible hit.
+func selectRecall(hits []store.SearchResult, eligible func(string) bool) []store.SearchResult {
 	var ranked []store.SearchResult
-	for _, hit := range resp.Results {
-		match, ok := evidence[hit.ID]
-		if !ok {
+	for _, hit := range hits {
+		if !eligible(hit.ID) {
 			continue
 		}
-		if recallCandidateMatch(match, projectSize) && (len(ranked) == 0 || -hit.Score >= -ranked[0].Score*recallScoreRate) {
+		if len(ranked) == 0 || meetsRelativeRate(ranked[0].Score, hit.Score) {
 			ranked = append(ranked, hit)
 			if len(ranked) == relevancePullLimit {
 				break
 			}
 		}
 	}
-	return recordHookRecall(sessionID, ranked)
+	return ranked
+}
+
+// meetsRelativeRate reports whether the magnitude -score reaches
+// recallScoreRate of the magnitude -anchorScore. Finite scores are compared
+// in exact rational arithmetic, matching RecallSelection.lean for every
+// float64 input; the float64 product can round across the boundary.
+// Non-finite scores keep the previous float64 comparison.
+func meetsRelativeRate(anchorScore, score float64) bool {
+	if math.IsNaN(anchorScore) || math.IsNaN(score) || math.IsInf(anchorScore, 0) || math.IsInf(score, 0) {
+		return -score >= -anchorScore*recallScoreRate
+	}
+	anchor := new(big.Rat).SetFloat64(-anchorScore)
+	magnitude := new(big.Rat).SetFloat64(-score)
+	rate := new(big.Rat).SetFloat64(recallScoreRate)
+	threshold := new(big.Rat).Mul(anchor, rate)
+	return magnitude.Cmp(threshold) >= 0
 }
 
 func recordHookRecall(sessionID string, picks []store.SearchResult) []store.SearchResult {
