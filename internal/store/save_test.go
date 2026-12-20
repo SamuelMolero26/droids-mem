@@ -1,15 +1,20 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
-	"strconv"
-	"testing"
-
+	"errors"
+	"fmt"
 	"github.com/samuelmolero26/droids-mem/internal/db"
 	"github.com/samuelmolero26/droids-mem/internal/store"
 	_ "modernc.org/sqlite"
+	"reflect"
+	"strconv"
+	"testing"
 )
+
+// --- merged from save_test.go ---
 
 func newTestStore(t *testing.T) *store.Store {
 	t.Helper()
@@ -222,5 +227,499 @@ func assertNoMemoryRows(t *testing.T, s *store.Store) {
 	}
 	if n != 0 {
 		t.Errorf("memories rows = %d, want 0", n)
+	}
+}
+
+// --- merged from save_slug_test.go ---
+
+func ttReq(taskType, title, learned string) store.SaveRequest {
+	return store.SaveRequest{
+		TaskType: taskType,
+		Kind:     "task_pattern",
+		Title:    title,
+		What:     "context for " + title,
+		Learned:  learned,
+	}
+}
+
+// A save whose task_type differs from an existing one only by separator/case
+// (droids_mem vs droids-mem) is silent fragmentation — the response must point
+// the agent back at the established slug.
+func TestSave_TaskTypeHint_SeparatorNearMiss(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.Save(ctx, ttReq("droids-mem", "Alpha lesson about caching", "cache the fetcher")); err != nil {
+		t.Fatalf("seed 1: %v", err)
+	}
+	if _, err := s.Save(ctx, ttReq("droids-mem", "Bravo lesson on retries", "backoff exponentially")); err != nil {
+		t.Fatalf("seed 2: %v", err)
+	}
+
+	resp, err := s.Save(ctx, ttReq("droids_mem", "Charlie lesson on indexes", "add composite index"))
+	if err != nil {
+		t.Fatalf("near-miss save: %v", err)
+	}
+	if resp.TaskTypeHint != "droids-mem" {
+		t.Fatalf("want hint droids-mem, got %q", resp.TaskTypeHint)
+	}
+}
+
+// The established slug must never be redirected to a stray spelling: saving
+// under droids-mem (the majority) while one droids_mem row exists is canonical.
+func TestSave_TaskTypeHint_DominantSlugNoHint(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := s.Save(ctx, ttReq("droids-mem", "Alpha lesson about caching", "cache the fetcher")); err != nil {
+		t.Fatalf("seed 1: %v", err)
+	}
+	if _, err := s.Save(ctx, ttReq("droids-mem", "Bravo lesson on retries", "backoff exponentially")); err != nil {
+		t.Fatalf("seed 2: %v", err)
+	}
+	if _, err := s.Save(ctx, ttReq("droids_mem", "Charlie lesson on indexes", "add composite index")); err != nil {
+		t.Fatalf("stray seed: %v", err)
+	}
+
+	resp, err := s.Save(ctx, ttReq("droids-mem", "Delta lesson on locks", "prefer per-account locks"))
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if resp.TaskTypeHint != "" {
+		t.Fatalf("dominant slug must not hint toward stray, got %q", resp.TaskTypeHint)
+	}
+}
+
+func TestSave_TaskTypeHint_NewProjectNoHint(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	if _, err := s.Save(ctx, ttReq("droids-mem", "Alpha lesson about caching", "cache the fetcher")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	resp, err := s.Save(ctx, ttReq("unrelated-crm", "Echo lesson on uploads", "map phone field"))
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if resp.TaskTypeHint != "" {
+		t.Fatalf("genuinely new project must not hint, got %q", resp.TaskTypeHint)
+	}
+}
+
+// --- merged from save_project_test.go ---
+
+func TestSave_ProjectIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second, firstTitle, secondTitle string
+	}{
+		{"punctuation", "my.repo", "myrepo", "Database policy", "Database policy"},
+		{"word order", "redis", "cache", "cache notes", "redis notes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := newTestStore(t)
+			a := validReq()
+			a.TaskType, a.Title = tc.first, tc.firstTitle
+			one, err := s.Save(ctx, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.GetRow(ctx, one.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := a
+			b.TaskType, b.Title, b.What = tc.second, tc.secondTitle, "Second project"
+			b.DryRun = true
+			preview, err := s.Save(ctx, b)
+			if err != nil || preview.Status != "saved" || preview.MatchedID != "" {
+				t.Errorf("foreign preview match: %+v, %v", preview, err)
+			}
+			b.DryRun, b.Force = false, true
+			two, err := s.Save(ctx, b)
+			if err != nil || two.Status != "saved" || two.ID == one.ID {
+				t.Errorf("foreign force match: %+v, %v", two, err)
+			}
+			after, err := s.GetRow(ctx, one.ID)
+			if err != nil || after == nil || !reflect.DeepEqual(after, before) {
+				t.Fatalf("foreign row changed: before=%+v after=%+v err=%v", before, after, err)
+			}
+			b.What = "Second project correction"
+			update, err := s.Save(ctx, b)
+			if err != nil || update.Status != "updated" || update.ID != two.ID {
+				t.Fatalf("local force: %+v, %v", update, err)
+			}
+			b.Force = false
+			dup, err := s.Save(ctx, b)
+			if err != nil || dup.Status != "skipped" || dup.MatchedID != two.ID {
+				t.Fatalf("local duplicate: %+v, %v", dup, err)
+			}
+		})
+	}
+}
+
+func TestProjectIsolation_RescrubAndExport(t *testing.T) {
+	ctx := t.Context()
+	export := func(first, second string) []byte {
+		t.Helper()
+		s := newTestStore(t)
+		for _, project := range []string{first, second} {
+			req := validReq()
+			req.TaskType, req.Scope, req.AuthoredAt = project, "shared", 86400
+			if r, err := s.Save(ctx, req); err != nil || r.Status != "saved" {
+				t.Fatalf("seed %s: %+v, %v", project, r, err)
+			}
+		}
+		if _, err := store.Migrate(ctx, s, true); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := s.ExportShared(ctx, &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	forward := export("a.b", "ab")
+	if bytes.Count(forward, []byte("\n")) != 2 || !bytes.Equal(forward, export("ab", "a.b")) {
+		t.Fatalf("unstable or incomplete export: %s", forward)
+	}
+	peer := newTestStore(t)
+	for _, want := range []store.ImportResult{{Imported: 2}, {Skipped: 2}} {
+		if got, err := peer.ImportShared(ctx, bytes.NewReader(forward)); err != nil || got != want {
+			t.Fatalf("import = %+v, %v; want %+v", got, err, want)
+		}
+	}
+}
+
+// --- merged from save_origin_test.go ---
+
+// newStoreWithDB is like newTestStore but also hands back the conn so origin
+// eviction tests can seed controlled rows and inspect the table directly.
+func newStoreWithDB(t *testing.T) (*store.Store, *sql.DB) {
+	t.Helper()
+	conn, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	if err := db.Init(conn); err != nil {
+		t.Fatalf("init schema: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return store.New(conn), conn
+}
+
+func countAuto(t *testing.T, conn *sql.DB) int {
+	t.Helper()
+	var n int
+	if err := conn.QueryRow(
+		`SELECT COUNT(*) FROM memories WHERE kind='session_summary' AND origin='auto'`,
+	).Scan(&n); err != nil {
+		t.Fatalf("count auto: %v", err)
+	}
+	return n
+}
+
+func rowExists(t *testing.T, conn *sql.DB, id string) bool {
+	t.Helper()
+	var n int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM memories WHERE id=?`, id).Scan(&n); err != nil {
+		t.Fatalf("exists %s: %v", id, err)
+	}
+	return n == 1
+}
+
+// seedSummary inserts a controlled session_summary directly, so origin,
+// created_at, and expand state are deterministic (Save would collide created_at
+// across same-second calls and risk near-dup suppression of synthetic rows).
+func seedSummary(t *testing.T, conn *sql.DB, id, origin, taskType string, createdAt int64, expandCount int) {
+	t.Helper()
+	var last sql.NullInt64
+	if expandCount > 0 {
+		last = sql.NullInt64{Int64: createdAt, Valid: true}
+	}
+	_, err := conn.Exec(`
+		INSERT INTO memories
+			(id, session_id, task_type, kind, title, what, learned, tags, fingerprint,
+			 created_at, updated_at, scope, scrub_pattern_version, origin, expand_count, last_expanded_at)
+		VALUES (?, 'sess', ?, 'session_summary', ?, 'w', ?, '', ?, ?, ?, 'personal', 1, ?, ?, ?)`,
+		id, taskType, "t_"+id, "l_"+id, "fp_"+id, createdAt, createdAt, origin, expandCount, last)
+	if err != nil {
+		t.Fatalf("seed %s summary %s: %v", origin, id, err)
+	}
+}
+
+func seedAuto(t *testing.T, conn *sql.DB, id string, createdAt int64, expandCount int) {
+	t.Helper()
+	seedSummary(t, conn, id, "auto", "claude_session", createdAt, expandCount)
+}
+
+func autoReq(title string) store.SaveRequest {
+	return store.SaveRequest{
+		TaskType: "claude_session",
+		Kind:     "session_summary",
+		Title:    title,
+		What:     "session context body",
+		Learned:  "what to remember next time: " + title,
+		Origin:   "auto",
+	}
+}
+
+func TestSave_DefaultOriginIsManual(t *testing.T) {
+	s, conn := newStoreWithDB(t)
+	resp, err := s.Save(context.Background(), validReq())
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	var origin string
+	if err := conn.QueryRow(`SELECT origin FROM memories WHERE id=?`, resp.ID).Scan(&origin); err != nil {
+		t.Fatalf("read origin: %v", err)
+	}
+	if origin != "manual" {
+		t.Errorf("default origin = %q, want manual", origin)
+	}
+}
+
+// 30 seeded autos + one fresh save (newest) = 31; budget M=30 evicts exactly the
+// oldest, leaving 30.
+func TestSave_AutoBudgetEvictsOldest(t *testing.T) {
+	s, conn := newStoreWithDB(t)
+	for i := range 30 {
+		seedAuto(t, conn, fmt.Sprintf("auto_%d", 1000+i), int64(1000+i), 0)
+	}
+	if _, err := s.Save(context.Background(), autoReq("the newest run")); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if got := countAuto(t, conn); got != 30 {
+		t.Fatalf("auto count = %d, want 30", got)
+	}
+	if rowExists(t, conn, "auto_1000") {
+		t.Error("oldest auto (auto_1000) should have been evicted")
+	}
+	if !rowExists(t, conn, "auto_1029") {
+		t.Error("recent auto (auto_1029) should have survived")
+	}
+}
+
+// Value-aware precedence: with one eviction due, the oldest NEVER-expanded row
+// outside the newest-K grace dies — NOT the even-older expanded row (protected
+// by proven value) and NOT anything inside the grace window.
+func TestSave_AutoEvictionProtectsExpandedOverNeverExpanded(t *testing.T) {
+	s, conn := newStoreWithDB(t)
+	// 30 seeded: created_at 1000..1029. Oldest (1000) is expanded; rest are not.
+	for i := range 30 {
+		expand := 0
+		if i == 0 {
+			expand = 1 // auto_1000 has been pulled before → proven value
+		}
+		seedAuto(t, conn, fmt.Sprintf("auto_%d", 1000+i), int64(1000+i), expand)
+	}
+	// 31st (now) is newest → forces exactly one eviction.
+	if _, err := s.Save(context.Background(), autoReq("newest run")); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if got := countAuto(t, conn); got != 30 {
+		t.Fatalf("auto count = %d, want 30", got)
+	}
+	if !rowExists(t, conn, "auto_1000") {
+		t.Error("expanded auto_1000 must be protected by proven value, not evicted")
+	}
+	if rowExists(t, conn, "auto_1001") {
+		t.Error("oldest never-expanded outside grace (auto_1001) should be the eviction")
+	}
+}
+
+func TestRecentSessions_ReturnsAutoNewestFirst(t *testing.T) {
+	s, conn := newStoreWithDB(t)
+	seedSummary(t, conn, "auto_old", "auto", "claude_session", 100, 0)
+	seedSummary(t, conn, "auto_new", "auto", "claude_session", 300, 0)
+	seedSummary(t, conn, "auto_mid", "auto", "claude_session", 200, 0)
+	seedSummary(t, conn, "manual_x", "manual", "crm_upload", 250, 0) // must be excluded
+
+	resp, err := s.RecentSessions(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("RecentSessions: %v", err)
+	}
+	want := []string{"auto_new", "auto_mid", "auto_old"}
+	if len(resp.Sessions) != len(want) {
+		t.Fatalf("got %d sessions, want %d (manual must be excluded)", len(resp.Sessions), len(want))
+	}
+	for i, id := range want {
+		if resp.Sessions[i].ID != id {
+			t.Errorf("session[%d] = %q, want %q (recency order)", i, resp.Sessions[i].ID, id)
+		}
+	}
+}
+
+// Manual retention is scoped to origin='manual': saving a manual summary that
+// trips the per-task_type newest-5 cap must never evict auto summaries (separate
+// budget).
+func TestSave_ManualPruneIgnoresAuto(t *testing.T) {
+	s, conn := newStoreWithDB(t)
+	seedAuto(t, conn, "auto_a", 500, 0)
+	seedAuto(t, conn, "auto_b", 501, 0)
+	// 5 manual summaries already at the cap in crm_upload.
+	for i := range 5 {
+		seedSummary(t, conn, fmt.Sprintf("manual_%d", i), "manual", "crm_upload", int64(600+i), 0)
+	}
+
+	// One more distinct manual save → 6 manual → manual prune evicts oldest to 5.
+	req := store.SaveRequest{
+		TaskType: "crm_upload",
+		Kind:     "session_summary",
+		Title:    "fresh manual recap of the upload retry",
+		What:     "investigated the timeout and adjusted batch size",
+		Learned:  "cap CRM batch uploads at 200 rows to dodge the gateway timeout",
+	}
+	if _, err := s.Save(context.Background(), req); err != nil {
+		t.Fatalf("manual save: %v", err)
+	}
+
+	var manual int
+	if err := conn.QueryRow(
+		`SELECT COUNT(*) FROM memories WHERE kind='session_summary' AND origin='manual' AND task_type='crm_upload'`,
+	).Scan(&manual); err != nil {
+		t.Fatalf("count manual: %v", err)
+	}
+	if manual != 5 {
+		t.Errorf("manual summaries = %d, want 5 (per-task_type cap)", manual)
+	}
+	if got := countAuto(t, conn); got != 2 {
+		t.Errorf("auto summaries = %d, want 2 (untouched by manual prune)", got)
+	}
+}
+
+func TestSave_InvalidOriginRejected(t *testing.T) {
+	s := newTestStore(t)
+	req := validReq()
+	req.Origin = "bogus"
+	_, err := s.Save(context.Background(), req)
+	var ve *store.ValidationError
+	if !errors.As(err, &ve) || ve.Field != "origin" {
+		t.Fatalf("expected origin ValidationError, got %v", err)
+	}
+}
+
+// --- merged from save_supersede_test.go ---
+
+// userRule returns a user_rule save request with the given title/learned so
+// supersession tests can build distinct-but-related rules.
+func userRule(title, learned string) store.SaveRequest {
+	return store.SaveRequest{
+		TaskType: "go_style",
+		Kind:     "user_rule",
+		Title:    title,
+		What:     "preference stated during review",
+		Learned:  learned,
+		Tags:     "go style indentation",
+	}
+}
+
+func searchHits(t *testing.T, s *store.Store, query string) []store.SearchResult {
+	t.Helper()
+	resp, err := s.Search(context.Background(), store.SearchRequest{Query: query, TaskType: "go_style"})
+	if err != nil {
+		t.Fatalf("search %q: %v", query, err)
+	}
+	return resp.Results
+}
+
+func containsID(results []store.SearchResult, id string) bool {
+	for _, r := range results {
+		if r.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// TestSave_Supersede_DeletesTarget: a save naming supersedes=<id> hard-deletes
+// the target on successful insert and echoes the deleted id (ADR-0018).
+func TestSave_Supersede_DeletesTarget(t *testing.T) {
+	s := newTestStore(t)
+	old, err := s.Save(context.Background(), userRule("indent rule", "use tabs for indentation in go"))
+	if err != nil {
+		t.Fatalf("save target: %v", err)
+	}
+
+	req := userRule("indent rule v2", "use four spaces and never hard tabs")
+	req.Supersedes = old.ID
+	resp, err := s.Save(context.Background(), req)
+	if err != nil {
+		t.Fatalf("supersede save: %v", err)
+	}
+	if resp.Status != "saved" {
+		t.Fatalf("expected saved, got %q", resp.Status)
+	}
+	if resp.Superseded != old.ID {
+		t.Errorf("expected superseded=%q, got %q", old.ID, resp.Superseded)
+	}
+	// "tabs" lived only in the old rule — it must be gone from the index.
+	if hits := searchHits(t, s, "tabs"); containsID(hits, old.ID) {
+		t.Errorf("superseded row %q still present in search", old.ID)
+	}
+}
+
+// TestSave_Supersede_NoDeleteWhenSkipped: when the new save is deduped away by
+// some OTHER row, the insert never lands, so the supersede target survives.
+func TestSave_Supersede_NoDeleteWhenSkipped(t *testing.T) {
+	s := newTestStore(t)
+	target, err := s.Save(context.Background(), userRule("naming rule", "use Co. not Company in titles"))
+	if err != nil {
+		t.Fatalf("save target: %v", err)
+	}
+	// An unrelated rule the new save will collide with (exact fingerprint twin).
+	blocker := userRule("indent rule", "use four spaces for indentation in go")
+	if _, err := s.Save(context.Background(), blocker); err != nil {
+		t.Fatalf("save blocker: %v", err)
+	}
+
+	dup := blocker             // identical title+learned+kind+task_type => same fingerprint
+	dup.Supersedes = target.ID // ...but it claims to supersede the unrelated target
+	resp, err := s.Save(context.Background(), dup)
+	if err != nil {
+		t.Fatalf("dup supersede save: %v", err)
+	}
+	if resp.Status != "skipped" {
+		t.Fatalf("expected skipped, got %q", resp.Status)
+	}
+	if resp.Superseded != "" {
+		t.Errorf("no insert happened, so nothing should be superseded; got %q", resp.Superseded)
+	}
+	if hits := searchHits(t, s, "Company"); !containsID(hits, target.ID) {
+		t.Errorf("target %q was deleted despite the save being skipped", target.ID)
+	}
+}
+
+// TestSave_Supersede_TargetExemptFromDedupe: the named target is about to be
+// replaced, so it is not offered for judgment. The control proves the exemption
+// is load-bearing: the same save WITHOUT supersedes surfaces it.
+func TestSave_Supersede_TargetExemptFromDedupe(t *testing.T) {
+	base := userRule("use spaces for indentation in go files",
+		"prefer spaces over hard tabs across the whole go codebase always")
+	reworded := userRule("use spaces for indentation in go files now",
+		"prefer spaces over hard tabs across the whole go codebase always")
+
+	control := newTestStore(t)
+	mustSave(t, control, base)
+	if res := mustSave(t, control, reworded); len(res.Related) != 1 {
+		t.Fatalf("control: want the base rule as related, got %+v", res)
+	}
+
+	// Real path: naming the target as supersedes exempts it -> save lands, target deleted.
+	s := newTestStore(t)
+	old, err := s.Save(context.Background(), base)
+	if err != nil {
+		t.Fatalf("save base: %v", err)
+	}
+	req := reworded
+	req.Supersedes = old.ID
+	resp, err := s.Save(context.Background(), req)
+	if err != nil {
+		t.Fatalf("supersede save: %v", err)
+	}
+	if resp.Status != "saved" {
+		t.Errorf("exempted target should let the save land; got %q (reason %q)", resp.Status, resp.Reason)
+	}
+	if resp.Superseded != old.ID {
+		t.Errorf("expected superseded=%q, got %q", old.ID, resp.Superseded)
 	}
 }

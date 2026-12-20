@@ -1,67 +1,208 @@
-package store
+package store_test
 
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"strings"
-	"testing"
-
 	"github.com/samuelmolero26/droids-mem/internal/db"
+	"github.com/samuelmolero26/droids-mem/internal/store"
 	_ "modernc.org/sqlite"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
 )
 
-func TestGrowthWarnings_UnderThresholds(t *testing.T) {
-	if w := growthWarnings(1024, 100); w != nil {
-		t.Errorf("expected no warnings, got %v", w)
-	}
-	// exactly at threshold is still fine — warnings fire strictly above
-	if w := growthWarnings(warnDBSizeBytes, warnRowCount); w != nil {
-		t.Errorf("expected no warnings at exact thresholds, got %v", w)
-	}
-}
+// --- merged from race_doctor_test.go ---
 
-func TestGrowthWarnings_BothOver(t *testing.T) {
-	if w := growthWarnings(warnDBSizeBytes+1, warnRowCount+1); len(w) != 2 {
-		t.Fatalf("warnings = %d, want 2", len(w))
-	}
-}
-
-// TestDoctor_WarnsOnOversizedPayloads covers rows that bypassed the combined
-// cap (pre-cap saves, shared-pool imports). The multi-byte row is under the cap
-// in characters but over it in bytes, so the count must measure bytes.
-func TestDoctor_WarnsOnOversizedPayloads(t *testing.T) {
-	conn, err := sql.Open("sqlite", ":memory:")
+// fileBackedStore opens a real file-backed SQLite DB so concurrent writes
+// actually contend (in-memory ":memory:" DBs share no concurrency reality).
+func fileBackedStore(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "mem.db")
+	conn, err := sql.Open("sqlite", db.BuildDSN(dbPath))
 	if err != nil {
-		t.Fatalf("open db: %v", err)
+		t.Fatalf("open file db: %v", err)
 	}
-	t.Cleanup(func() { conn.Close() })
+	conn.SetMaxOpenConns(8)
 	if err := db.Init(conn); err != nil {
 		t.Fatalf("init schema: %v", err)
 	}
-	for i, learned := range []string{
-		"short lesson",
-		strings.Repeat("世", 2100), // 2100 chars, 6300 bytes
-	} {
-		if _, err := conn.Exec(`
-			INSERT INTO memories
-				(id, session_id, task_type, kind, title, what, learned, tags, fingerprint,
-				 created_at, updated_at, scope, scrub_pattern_version, origin, authored_at)
-			VALUES (?, 'sess_doctor', 'doctor', 'task_pattern', ?, 'context', ?, '', ?, 1, 1, 'personal', 1, 'manual', 1)
-		`, fmt.Sprintf("mem_%026d", i), fmt.Sprintf("row %d", i), learned, fmt.Sprintf("%064x", i+1)); err != nil {
-			t.Fatalf("seed row %d: %v", i, err)
-		}
+	t.Cleanup(func() { conn.Close() })
+	return store.New(conn), dbPath
+}
+
+// TestSave_ConcurrentDedupe verifies the BEGIN IMMEDIATE wrap + UPSERT path
+// collapses concurrent identical saves to exactly one stored row with no
+// UNIQUE constraint error surfaced to the caller.
+func TestSave_ConcurrentDedupe(t *testing.T) {
+	s, _ := fileBackedStore(t)
+
+	const goroutines = 10
+	req := store.SaveRequest{
+		TaskType: "crm_upload",
+		Kind:     "error_resolution",
+		Title:    "HubSpot phone field mapping",
+		What:     "Upload failed because target field was phone_number",
+		Learned:  "Map Phone Number to phone",
+		Tags:     "hubspot phone",
 	}
 
-	rep, err := New(conn).Doctor(context.Background(), "")
+	var wg sync.WaitGroup
+	errs := make(chan error, goroutines)
+	saved := 0
+	skipped := 0
+	var mu sync.Mutex
+
+	for range goroutines {
+		wg.Go(func() {
+			resp, err := s.Save(context.Background(), req)
+			if err != nil {
+				errs <- err
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			switch resp.Status {
+			case "saved":
+				saved++
+			case "skipped":
+				skipped++
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Errorf("concurrent save returned error: %v", err)
+	}
+
+	if saved != 1 {
+		t.Errorf("expected exactly 1 saved, got %d", saved)
+	}
+	if skipped != goroutines-1 {
+		t.Errorf("expected %d skipped, got %d", goroutines-1, skipped)
+	}
+}
+
+// TestSearch_TotalReflectsFullMatchCount verifies the count(*) pre-limit
+// query returns true match count, not just the returned page size.
+func TestSearch_TotalReflectsFullMatchCount(t *testing.T) {
+	s := newTestStore(t)
+	// Save 7 distinct memories all mentioning "phone" but with enough divergent
+	// content that Layer-2 Jaccard does not collapse them as near-duplicates.
+	contexts := []struct{ title, what, learned string }{
+		{"HubSpot phone mapping bug", "API rejected E164 number on contact create", "Strip leading + before sending"},
+		{"Salesforce phone parsing", "CSV import dropped trailing extensions", "Quote phone column in CSV export"},
+		{"Twilio phone webhook signature", "Verification failed under proxy", "Use raw body, not parsed JSON"},
+		{"phone field NULL in Pipedrive", "Bulk update wiped phones", "Set ignore_empty=true on patch"},
+		{"phone normalization for Zendesk", "Duplicate contacts created", "Strip whitespace before lookup"},
+		{"international phone code prefix", "Belgian numbers truncated", "Preserve leading 0 in storage"},
+		{"phone vs mobile column", "Excel imports conflated columns", "Map by header name not index"},
+	}
+	for _, c := range contexts {
+		s.Save(context.Background(), store.SaveRequest{
+			TaskType: "crm_upload",
+			Kind:     "error_resolution",
+			Title:    c.title,
+			What:     c.what,
+			Learned:  c.learned,
+		})
+	}
+
+	resp, err := s.Search(context.Background(), store.SearchRequest{Query: "phone", Limit: 3})
 	if err != nil {
-		t.Fatalf("doctor: %v", err)
+		t.Fatalf("Search: %v", err)
 	}
-	if len(rep.Warnings) != 1 {
-		t.Fatalf("warnings = %v, want exactly the oversized-payload warning", rep.Warnings)
+	if len(resp.Results) != 3 {
+		t.Errorf("expected 3 results in page, got %d", len(resp.Results))
 	}
-	want := fmt.Sprintf("1 memories exceed the %d-byte payload cap", MaxMemoryPayloadBytes)
-	if !strings.Contains(rep.Warnings[0], want) || !strings.Contains(rep.Warnings[0], "--supersedes") {
-		t.Errorf("warning = %q, want %q and a --supersedes hint", rep.Warnings[0], want)
+	if resp.Total != 7 {
+		t.Errorf("expected Total=7 (full match count), got %d", resp.Total)
+	}
+}
+
+// TestSearch_Unicode61KeepsIdentifierAtomic confirms the v1.0 tokenizer
+// (`unicode61 tokenchars=_-`) treats snake_case / kebab-case identifiers as
+// single tokens — the property we traded substring matching for. Decision
+// #17 in the v1.0 plan re-baselined this test off the previous trigram
+// behavior.
+func TestSearch_Unicode61KeepsIdentifierAtomic(t *testing.T) {
+	s := newTestStore(t)
+	s.Save(context.Background(), store.SaveRequest{
+		TaskType: "crm_upload",
+		Kind:     "error_resolution",
+		Title:    "field-mapping bug",
+		What:     "phone_number column rejected the value",
+		Learned:  "Strip leading plus before send",
+		Tags:     "hubspot field-mapping",
+	})
+
+	respFull, err := s.Search(context.Background(), store.SearchRequest{Query: "phone_number"})
+	if err != nil {
+		t.Fatalf("Search full identifier: %v", err)
+	}
+	if respFull.Total == 0 {
+		t.Error("unicode61 tokenizer should index 'phone_number' as one token")
+	}
+
+	respHyphen, err := s.Search(context.Background(), store.SearchRequest{Query: "field-mapping"})
+	if err != nil {
+		t.Fatalf("Search kebab identifier: %v", err)
+	}
+	if respHyphen.Total == 0 {
+		t.Error("unicode61 tokenchars=_- should keep 'field-mapping' atomic")
+	}
+}
+
+// --- merged from inspect_test.go ---
+
+// TestGetRow_ProjectsAuthoredAt pins the D8 read surface: GetRow (the choke
+// point behind mem_get, the CLI, and the TUI detail pane) must project
+// authored_at as its own field, distinct from created_at.
+func TestGetRow_ProjectsAuthoredAt(t *testing.T) {
+	s, conn := newTestStoreWithConn(t)
+	resp, err := s.Save(context.Background(), validReq())
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	past := time.Now().Add(-72 * time.Hour).Unix()
+	if _, err := conn.Exec(`UPDATE memories SET authored_at = ? WHERE id = ?`, past, resp.ID); err != nil {
+		t.Fatalf("seed authored_at: %v", err)
+	}
+
+	m, err := s.GetRow(context.Background(), resp.ID)
+	if err != nil {
+		t.Fatalf("GetRow: %v", err)
+	}
+	if m.AuthoredAt != past {
+		t.Errorf("AuthoredAt = %d, want %d", m.AuthoredAt, past)
+	}
+	if m.AuthoredAt == m.CreatedAt {
+		t.Fatal("fixture bug: AuthoredAt should differ from CreatedAt")
+	}
+}
+
+func TestList_ProjectsAuthoredAt(t *testing.T) {
+	s, conn := newTestStoreWithConn(t)
+	resp, err := s.Save(context.Background(), validReq())
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	past := time.Now().Add(-72 * time.Hour).Unix()
+	if _, err := conn.Exec(`UPDATE memories SET authored_at = ? WHERE id = ?`, past, resp.ID); err != nil {
+		t.Fatalf("seed authored_at: %v", err)
+	}
+
+	listResp, err := s.List(context.Background(), store.ListRequest{TaskType: "crm_upload"})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(listResp.Memories) != 1 {
+		t.Fatalf("expected 1 memory, got %d", len(listResp.Memories))
+	}
+	if got := listResp.Memories[0].AuthoredAt; got != past {
+		t.Errorf("AuthoredAt = %d, want %d", got, past)
 	}
 }

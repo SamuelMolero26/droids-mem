@@ -3,14 +3,17 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"github.com/samuelmolero26/droids-mem/internal/store"
 	"math"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/samuelmolero26/droids-mem/internal/store"
+	"unicode/utf8"
 )
+
+// --- merged from search_test.go ---
 
 func seedMemories(t *testing.T, s *store.Store) {
 	t.Helper()
@@ -425,5 +428,146 @@ func TestSearch_Validation_InvalidKind(t *testing.T) {
 	_, err := s.Search(context.Background(), store.SearchRequest{Query: "phone", Kind: "bad_kind"})
 	if err == nil {
 		t.Error("expected validation error for invalid kind")
+	}
+}
+
+// --- merged from search_compact_test.go ---
+
+// TestLearnedPreview locks the compact-row truncation contract: short input
+// passes through with no marker, long input is cut at a rune (not byte)
+// boundary with a suffix naming the total rune count.
+func TestLearnedPreview(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "exactly at cap has no marker",
+			input: strings.Repeat("a", store.LearnedPreviewMaxRunes),
+			want:  strings.Repeat("a", store.LearnedPreviewMaxRunes),
+		},
+		{
+			name:  "unicode truncates at rune boundary with rune count",
+			input: strings.Repeat("日", 600),
+			want:  strings.Repeat("日", store.LearnedPreviewMaxRunes) + "... (600 chars total)",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := store.LearnedPreview(tt.input)
+			if got != tt.want {
+				t.Errorf("LearnedPreview = %q, want %q", got, tt.want)
+			}
+			if !utf8.ValidString(got) {
+				t.Errorf("LearnedPreview is not valid UTF-8: %q", got)
+			}
+		})
+	}
+}
+
+// TestToCompactSearchResponse is the single proof for the shared list
+// projection: allow-listed keys only, preview
+// applied, total/message passed through, help only when results exist.
+func TestToCompactSearchResponse(t *testing.T) {
+	resp := &store.SearchResponse{
+		Results: []store.SearchResult{
+			{
+				ID: "mem_01", Kind: "task_pattern", Title: "T", Learned: "short lesson",
+				TaskType: "proj", CreatedAt: 123, AuthoredAt: 99, Score: -1.5, OverlapScore: 0.9,
+				ExpandCount: 3, LastExpandedAt: 456,
+			},
+			{
+				ID: "mem_02", Kind: "task_pattern", Title: "P", Learned: "x",
+				TaskType: "proj",
+			},
+		},
+		Total:   2,
+		Message: "some message",
+	}
+
+	got := store.ToCompactSearchResponse(resp, "expand me")
+	if got.Total != 2 || got.Message != "some message" {
+		t.Fatalf("total/message not passed through: %+v", got)
+	}
+	if len(got.Help) != 1 || got.Help[0] != "expand me" {
+		t.Fatalf("help = %v, want the boundary's text when results exist", got.Help)
+	}
+	if empty := store.ToCompactSearchResponse(&store.SearchResponse{}, "expand me"); len(empty.Help) != 0 {
+		t.Fatalf("empty response help = %v, want none", empty.Help)
+	}
+
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var decoded struct {
+		Results []map[string]any `json:"results"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("payload not JSON: %v", err)
+	}
+	if len(decoded.Results) != 2 {
+		t.Fatalf("want 2 rows, got %d", len(decoded.Results))
+	}
+	byID := map[string]map[string]any{}
+	for _, r := range decoded.Results {
+		byID[r["id"].(string)] = r
+	}
+	for _, want := range []string{"id", "kind", "title", "task_type", "learned_preview", "authored_at"} {
+		if _, ok := byID["mem_01"][want]; !ok {
+			t.Errorf("compact row missing %q: %v", want, byID["mem_01"])
+		}
+	}
+	for _, dropped := range []string{"learned", "score", "overlap_score", "expand_count", "created_at", "last_expanded_at", "pinned", "needs_review", "review_after"} {
+		if _, ok := byID["mem_01"][dropped]; ok {
+			t.Errorf("compact row leaks %q: %v", dropped, byID["mem_01"])
+		}
+	}
+	if byID["mem_01"]["learned_preview"] != "short lesson" {
+		t.Errorf("preview not applied: %v", byID["mem_01"]["learned_preview"])
+	}
+}
+
+// --- merged from search_window_test.go ---
+
+// Sixteen same-topic distractors push a long-bodied target past the default
+// 15-candidate window; limit 20 (60 candidates) still reaches it. Records the
+// window difference as a measured miss, not a ranking defect.
+func TestSearch_DefaultWindowMissesTargetBehindSameTopicGroup(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	words := strings.FieldsSeq("amber basalt cobalt dune ember fjord garnet harbor indigo jasper kelp lagoon marble nickel onyx pewter")
+	for w := range words {
+		resp, err := s.Save(ctx, store.SaveRequest{TaskType: "window", Kind: "task_pattern",
+			Title: "Widget " + w, What: "short " + w + " note", Learned: "widget " + w + " detail"})
+		if err != nil || resp.Status != "saved" {
+			t.Fatalf("seed %q: %v %v", w, resp, err)
+		}
+	}
+	filler := strings.Repeat("unrelated planning text ", 80)
+	target, err := s.Save(ctx, store.SaveRequest{TaskType: "window", Kind: "task_pattern",
+		Title: "Widget guide", What: filler, Learned: "widget " + filler})
+	if err != nil || target.Status != "saved" {
+		t.Fatalf("seed target: %v %v", target, err)
+	}
+
+	found := func(limit int) int {
+		resp, err := s.Search(ctx, store.SearchRequest{Query: "widget", TaskType: "window", Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, r := range resp.Results {
+			if r.ID == target.ID {
+				return i + 1
+			}
+		}
+		return 0
+	}
+	if def, wide := found(0), found(20); def != 0 || wide == 0 {
+		t.Fatalf("default rank = %d, limit-20 rank = %d; want miss then hit", def, wide)
+	} else {
+		t.Logf("17 same-topic rows: default call misses, limit 20 ranks target at %d", wide)
 	}
 }
