@@ -73,7 +73,7 @@ def check(root):
            "Lean = false")
 
     reject(root, "formal/lean/Candidates.lean", ".take 3", ".take 2", "ids [c 4 1 2")
-    reject(root, "internal/store/judge.go", "relatedFloorNum = 9", "relatedFloorNum = 12",
+    reject(root, "internal/store/judge.go", "relatedFloorNum = 8", "relatedFloorNum = 12",
            ", Lean = ")
     reject(root, "formal/lean/Judgment.lean", "if confirmed then .retire else .reject",
            "if confirmed || true then .retire else .reject", "Judgment.lean")

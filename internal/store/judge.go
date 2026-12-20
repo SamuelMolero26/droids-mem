@@ -12,19 +12,35 @@ import (
 	"unicode"
 )
 
-// A related lesson shares at least 9/20 of the smaller claim's character
+// A related lesson shares at least 8/20 of the smaller claim's character
 // pieces. Measuring against the smaller one keeps a long rewrite of a short
-// rule visible. There is no upper cutoff: a reversal can share every piece. The
-// floor is set on testdata/related_tuning.jsonl and checked by
-// TestRelated_LabelledLanguages.
+// rule visible. There is no upper cutoff: a reversal can share every piece.
+//
+// The floor is derived, not picked. Sweeping num/20 over
+// testdata/related_tuning.jsonl, 8/20 is the lowest step meeting
+// TestRelated_LabelledLanguages' bars (at least 22/24 related found per set,
+// at most 4 unrelated suggested): 7/20 already suggests 5 tuning pairs. At
+// 8/20 the held-out set finds 23/24 with no noise, where 9/20 finds 22/24 —
+// the extra step only clears the tuning set's two most similar unrelated
+// pairs (ratios .40 and .44) at the cost of a held-out related pair. A false
+// suggestion costs one judge call; a missed pair is never surfaced at all,
+// so recall breaks the tie. Re-run that sweep before moving this number;
+// do not tune on heldout. Candidates.lean mirrors the floor and its cap.
 const (
-	relatedFloorNum = 9
+	relatedFloorNum = 8
 	relatedFloorDen = 20
-	relatedLimit    = 3
 
-	// Bounds on what reads attach, so connections never crowd out lessons.
-	pendingReviewLimit = 3
-	connectionLimit    = 5
+	// relatedLimit is a surfacing policy, not a measurement: a save returns
+	// at most three pairs for the agent to judge (Candidates.lean .take 3).
+	// pendingReviewLimit is the same budget on reads, so a context bundle
+	// never asks for more judgements than a save does.
+	relatedLimit       = 3
+	pendingReviewLimit = relatedLimit
+
+	// connectionLimit reuses the codebase's one-page size (defaultSearchLimit,
+	// also the Neighbors default) instead of a second bare 5: conflict lists
+	// attached to a row are one page of ids, never the whole neighbourhood.
+	connectionLimit = defaultSearchLimit
 )
 
 const (

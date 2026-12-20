@@ -11,8 +11,8 @@ structure Cand where
   eligible : Bool
   deriving DecidableEq
 
--- Floor of 9/20. There is deliberately no upper cutoff.
-def related (c : Cand) : Bool := c.eligible && c.size != 0 && 9 * c.size ≤ 20 * c.inter
+-- Floor of 8/20 (derived by sweep in judge.go). Deliberately no upper cutoff.
+def related (c : Cand) : Bool := c.eligible && c.size != 0 && 8 * c.size ≤ 20 * c.inter
 
 def before (a b : Cand) : Bool :=
   b.inter * a.size < a.inter * b.size ||
@@ -35,7 +35,7 @@ private def ids (cs : List Cand) := (select cs).map (·.id)
 #guard ids [] == []
 #guard ids [c 1 1 1] == [1]
 #guard ids [c 1 10 11] == [1]
-#guard ids [c 1 9 20, c 2 8 20, c 3 0 0] == [1]
+#guard ids [c 1 8 20, c 2 7 20, c 3 0 0] == [1]
 #guard ids [c 4 1 2, c 2 1 1, c 3 2 4, c 1 3 4] == [2, 1, 3]
 #guard ids [⟨1, 1, 1, false⟩, c 2 1 2] == [2]
 

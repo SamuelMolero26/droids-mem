@@ -108,7 +108,7 @@ Only an exact identity skips a save:
 
 - **Fingerprint** — SHA-256 of `task_type`, `kind`, and the ordered words of `title` and `learned` (`db.Fingerprint`; only ASCII case, spacing and trailing punctuation are ignored). Excludes `what` by design. Exact match → skip (or overwrite if `force=true`).
 
-A similar lesson never skips. The save returns up to three `related` rows (same project, kind and scope; every row, scored by shared character trigrams over the smaller `title+learned`, floor 9/20, no upper cutoff) and records them in `memory_pairs`. The agent judges them with `mem_judge`; `supersedes` requires `confirmed` and hard-deletes the predecessor. Editing or deleting either row drops the pair (triggers).
+A similar lesson never skips. The save returns up to three `related` rows (same project, kind and scope; every row, scored by shared character trigrams over the smaller `title+learned`, floor 8/20, no upper cutoff) and records them in `memory_pairs`. The agent judges them with `mem_judge`; `supersedes` requires `confirmed` and hard-deletes the predecessor. Editing or deleting either row drops the pair (triggers).
 
 The check, insert and pair writes share one `BEGIN IMMEDIATE` transaction.
 
