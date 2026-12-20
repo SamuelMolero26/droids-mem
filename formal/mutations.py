@@ -104,7 +104,7 @@ def check(root):
            "def, err := s.Search(ctx, store.SearchRequest{Query: q.query, TaskType: q.taskType})",
            "def, err := s.Search(ctx, store.SearchRequest{Query: q.query, TaskType: q.taskType, Limit: 1})",
            "REGRESSION: load: scoped default mem_search recall@5", "TestRecallBenchmark", regenerate=True)
-    reject(root, "internal/store/search_lean_test.go", "func TestSearch_LeanReranking",
+    reject(root, "internal/store/lean_conformance_test.go", "func TestSearch_LeanReranking",
            "func TestRenamed", "missing passes: ['TestSearch_LeanReranking']")
     reject(root, "cmd/droids-mem/formal_recall_gate_test.go", "var palette []store.RecallTermMatch",
            't.Skip("mutation"); var palette []store.RecallTermMatch', "skipped tests: ['TestRecall_LeanGate']")
