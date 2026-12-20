@@ -8,6 +8,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **Related lessons work beyond English.** They are matched on character
+  trigrams of `title` and `learned`, measured against the shorter of the two,
+  so other scripts, word forms and long rewrites are found. Search re-ranking
+  now counts words in any script.
 - **`mem_context` lists at most 15 user rules** (5 with bodies, 10 titles).
   Projects with many rules no longer crowd out every other lesson; the rest are
   counted in `omitted_count` and found with `mem_search`.

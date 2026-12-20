@@ -9,13 +9,16 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
-// A related lesson shares at least 7/20 of its tokens with the new one. There
-// is no upper cutoff: a reversal can share every token.
-// ponytail: fixed floor, unmeasured against labelled corpora; tune it there.
+// A related lesson shares at least 9/20 of the smaller claim's character
+// pieces. Measuring against the smaller one keeps a long rewrite of a short
+// rule visible. There is no upper cutoff: a reversal can share every piece. The
+// floor is set on testdata/related_tuning.jsonl and checked by
+// TestRelated_LabelledLanguages.
 const (
-	relatedFloorNum = 7
+	relatedFloorNum = 9
 	relatedFloorDen = 20
 	relatedLimit    = 3
 
@@ -56,10 +59,10 @@ type PendingReview struct {
 }
 
 type scored struct {
-	ID           string
-	Inter, Union int
-	Title        string
-	Learned      string
+	ID          string
+	Inter, Size int // shared pieces, and pieces of the smaller claim
+	Title       string
+	Learned     string
 }
 
 // selectRelated keeps the three most similar candidates at or above the floor,
@@ -67,38 +70,29 @@ type scored struct {
 func selectRelated(cands []scored) []scored {
 	var out []scored
 	for _, c := range cands {
-		if c.Union > 0 && relatedFloorDen*c.Inter >= relatedFloorNum*c.Union {
+		if c.Size > 0 && relatedFloorDen*c.Inter >= relatedFloorNum*c.Size {
 			out = append(out, c)
 		}
 	}
 	slices.SortFunc(out, func(a, b scored) int {
-		return cmp.Or(cmp.Compare(b.Inter*a.Union, a.Inter*b.Union), cmp.Compare(len(a.ID), len(b.ID)), cmp.Compare(a.ID, b.ID))
+		return cmp.Or(cmp.Compare(b.Inter*a.Size, a.Inter*b.Size), cmp.Compare(len(a.ID), len(b.ID)), cmp.Compare(a.ID, b.ID))
 	})
 	return out[:min(len(out), relatedLimit)]
 }
 
-// relatedConn pulls the top BM25 candidates of the same project, kind and scope
-// and ranks them by token-set similarity of the claim (title and learned). The supersedes target is excluded: it
-// is about to be replaced.
+// relatedConn scores every lesson of the same project, kind and scope. It does
+// not prefilter with FTS: the tokenizer does not split every script, and a
+// lesson it misses could never be judged. The supersedes target is excluded.
+// ponytail: linear in one project-kind bucket; prefilter if saves get slow.
 func relatedConn(ctx context.Context, conn *sql.Conn, req SaveRequest) ([]scored, error) {
 	if req.Kind == "session_summary" {
 		return nil, nil
 	}
-	terms, _ := dedupeTokens(req.Title + " " + req.What + " " + req.Learned + " " + req.Tags)
-	reqTokens := tokenSet(req.Title + " " + req.Learned)
-	if len(terms) == 0 {
-		return nil, nil
-	}
+	mine := grams(req.Title + " " + req.Learned)
 	rows, err := conn.QueryContext(ctx, `
-		SELECT m.id, m.title, m.learned
-		FROM memories_fts fts
-		JOIN memories m ON m.rowid = fts.rowid
-		WHERE memories_fts MATCH ?
-		AND m.task_type = ? AND m.kind = ? AND m.scope = ?
-		AND m.id != ?
-		ORDER BY bm25(memories_fts, 3, 1, 2, 1)
-		LIMIT ?
-	`, ftsOrQuery(terms), req.TaskType, req.Kind, req.Scope, req.Supersedes, bm25CandidateLimit)
+		SELECT id, title, learned FROM memories
+		WHERE task_type = ? AND kind = ? AND scope = ? AND id != ?`,
+		req.TaskType, req.Kind, req.Scope, req.Supersedes)
 	if err != nil {
 		return nil, err
 	}
@@ -109,16 +103,36 @@ func relatedConn(ctx context.Context, conn *sql.Conn, req SaveRequest) ([]scored
 		if err := rows.Scan(&c.ID, &c.Title, &c.Learned); err != nil {
 			return nil, err
 		}
-		tokens := tokenSet(c.Title + " " + c.Learned)
-		for t := range tokens {
-			if _, ok := reqTokens[t]; ok {
+		theirs := grams(c.Title + " " + c.Learned)
+		for g := range theirs {
+			if _, ok := mine[g]; ok {
 				c.Inter++
 			}
 		}
-		c.Union = len(reqTokens) + len(tokens) - c.Inter
+		c.Size = min(len(mine), len(theirs))
 		cands = append(cands, c)
 	}
 	return selectRelated(cands), rows.Err()
+}
+
+// grams cuts each word into overlapping pieces of three characters, padded so
+// short words count. It needs no word list or stemmer: "flag" and "flags"
+// overlap in any language. Scripts written without spaces use pairs.
+func grams(s string) map[string]struct{} {
+	set := map[string]struct{}{}
+	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
+	for _, w := range words {
+		runes, size := []rune(" "+w+" "), 3
+		if first := []rune(w)[0]; unicode.In(first, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai) {
+			runes, size = []rune(w), 2
+		}
+		for i := 0; i+size <= len(runes); i++ {
+			set[string(runes[i:i+size])] = struct{}{}
+		}
+	}
+	return set
 }
 
 // conflictsColumn is a select-list expression over a memories row aliased m.

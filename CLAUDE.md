@@ -108,7 +108,7 @@ Only an exact identity skips a save:
 
 - **Fingerprint** — SHA-256 of `task_type`, `kind`, and the ordered words of `title` and `learned` (`db.Fingerprint`; only ASCII case, spacing and trailing punctuation are ignored). Excludes `what` by design. Exact match → skip (or overwrite if `force=true`).
 
-A similar lesson never skips. The save returns up to three `related` rows (same project, kind and scope; BM25 top-20 re-ranked by Jaccard over `title+learned`, floor 7/20, no upper cutoff) and records them in `memory_pairs`. The agent judges them with `mem_judge`; `supersedes` requires `confirmed` and hard-deletes the predecessor. Editing or deleting either row drops the pair (triggers).
+A similar lesson never skips. The save returns up to three `related` rows (same project, kind and scope; every row, scored by shared character trigrams over the smaller `title+learned`, floor 9/20, no upper cutoff) and records them in `memory_pairs`. The agent judges them with `mem_judge`; `supersedes` requires `confirmed` and hard-deletes the predecessor. Editing or deleting either row drops the pair (triggers).
 
 The check, insert and pair writes share one `BEGIN IMMEDIATE` transaction.
 
@@ -189,6 +189,10 @@ none tracked.
 
 ## Engineering practices
 
+- **This is a shipped product.** A threshold or text-processing rule is never
+  justified by one database or by English alone. Set it on a labelled,
+  multi-language fixture, keep a held-back half, and test each language
+  separately (see `related_quality_test.go`).
 - We're a startup. You're probably used to writing enterprise code - code that tries to handle every possible edge case and has fallbacks for everything. That's not how we do things around here: our number one rule is to keep things simple. We handle ONLY the most important cases.
 - We try to only add new functionality that is small (that is, simple and few lines of code) or absolutely necessary. If a change is not small or absolutely necessary, don't make it.
 

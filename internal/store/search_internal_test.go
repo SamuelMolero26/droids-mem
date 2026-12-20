@@ -72,3 +72,15 @@ func TestSnippet_UTF8Safe(t *testing.T) {
 		})
 	}
 }
+
+// Words are letters in any script, not just ASCII.
+func TestTokenOverlap_NonASCII(t *testing.T) {
+	for _, q := range []string{"función según módulo", "всегда используйте табы"} {
+		if got := TokenOverlap(q, q); got != 1 {
+			t.Errorf("TokenOverlap(%q) = %v, want 1", q, got)
+		}
+		if terms, _ := dedupeTokens(q); len(terms) != 3 {
+			t.Errorf("terms of %q = %q, want 3 whole words", q, terms)
+		}
+	}
+}

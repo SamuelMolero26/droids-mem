@@ -1,0 +1,48 @@
+{"lang": "en", "related": true, "a": "Deploy region. Deploy production to us-east-1", "b": "Production deploys. Production is deployed to eu-west-1 now"}
+{"lang": "en", "related": true, "a": "Database access. Use the ORM for all queries", "b": "Query style. Write raw SQL queries, never the ORM"}
+{"lang": "en", "related": true, "a": "Merging. Squash commits when merging pull requests", "b": "Merge strategy. Keep every commit when merging a pull request"}
+{"lang": "en", "related": false, "a": "Code comments. Comment only non-obvious decisions", "b": "Error handling. Wrap errors with the operation name"}
+{"lang": "en", "related": false, "a": "CI. CI runs lint on every pull request", "b": "Secrets. Never store secrets in the repository"}
+{"lang": "en", "related": false, "a": "Timeouts. The client times out after thirty seconds", "b": "Pagination. Every list endpoint returns fifty items"}
+{"lang": "es", "related": true, "a": "Gestor de paquetes. Instalá las dependencias con npm", "b": "Dependencias. El proyecto instala dependencias con pnpm, no npm"}
+{"lang": "es", "related": true, "a": "Comentarios. Comentá cada función pública", "b": "Comentarios de código. No comentes funciones obvias"}
+{"lang": "es", "related": true, "a": "Reintentos. Reintentá las peticiones fallidas tres veces", "b": "Peticiones. Nunca reintentes una petición fallida"}
+{"lang": "es", "related": false, "a": "Secretos. Nunca guardes secretos en el repositorio", "b": "Paginación. Cada listado devuelve cincuenta elementos"}
+{"lang": "es", "related": false, "a": "Errores. Envolvé los errores con el nombre de la operación", "b": "Idioma. Respondé a los clientes en su idioma"}
+{"lang": "es", "related": false, "a": "Horario. Las reuniones empiezan a las nueve", "b": "Estilo. La interfaz usa fuentes del sistema"}
+{"lang": "de", "related": true, "a": "Paketverwaltung. Abhängigkeiten mit npm installieren", "b": "Abhängigkeiten. Das Projekt installiert Pakete mit pnpm statt npm"}
+{"lang": "de", "related": true, "a": "Wiederholungen. Fehlgeschlagene Anfragen dreimal wiederholen", "b": "Anfragen. Fehlgeschlagene Anfrage niemals wiederholen"}
+{"lang": "de", "related": true, "a": "Kommentare. Jede öffentliche Funktion kommentieren", "b": "Kommentarregel. Offensichtliche Funktionen nicht kommentieren"}
+{"lang": "de", "related": false, "a": "Geheimnisse. Niemals Geheimnisse im Repository speichern", "b": "Seitengröße. Jede Liste liefert fünfzig Einträge"}
+{"lang": "de", "related": false, "a": "Fehler. Fehler mit dem Namen der Operation umschließen", "b": "Sprache. Kunden in ihrer Sprache antworten"}
+{"lang": "de", "related": false, "a": "Besprechungen. Die Besprechungen beginnen um neun", "b": "Schrift. Die Oberfläche verwendet Systemschriften"}
+{"lang": "ru", "related": true, "a": "Пакеты. Устанавливайте зависимости через npm", "b": "Зависимости. Проект устанавливает пакеты через pnpm, а не npm"}
+{"lang": "ru", "related": true, "a": "Повторы. Повторяйте неудачные запросы три раза", "b": "Запросы. Никогда не повторяйте неудачный запрос"}
+{"lang": "ru", "related": true, "a": "Комментарии. Комментируйте каждую публичную функцию", "b": "Правило комментариев. Не комментируйте очевидные функции"}
+{"lang": "ru", "related": false, "a": "Секреты. Никогда не храните секреты в репозитории", "b": "Страницы. Каждый список возвращает пятьдесят элементов"}
+{"lang": "ru", "related": false, "a": "Ошибки. Оборачивайте ошибки названием операции", "b": "Язык. Отвечайте клиентам на их языке"}
+{"lang": "ru", "related": false, "a": "Встречи. Встречи начинаются в девять", "b": "Шрифт. Интерфейс использует системные шрифты"}
+{"lang": "zh", "related": true, "a": "包管理。使用 npm 安装依赖", "b": "依赖。项目改用 pnpm 安装依赖"}
+{"lang": "zh", "related": true, "a": "重试。失败的请求重试三次", "b": "请求。绝不重试失败的请求"}
+{"lang": "zh", "related": true, "a": "注释。为每个公共函数写注释", "b": "注释规则。不要给显而易见的函数写注释"}
+{"lang": "zh", "related": false, "a": "密钥。绝不把密钥存进仓库", "b": "分页。每个列表返回五十条记录"}
+{"lang": "zh", "related": false, "a": "错误。用操作名称包装错误", "b": "语言。用客户的语言回复"}
+{"lang": "zh", "related": false, "a": "会议。会议九点开始", "b": "字体。界面使用系统字体"}
+{"lang": "ja", "related": true, "a": "パッケージ管理。依存関係は npm でインストールする", "b": "依存関係。依存関係は pnpm でインストールする"}
+{"lang": "ja", "related": true, "a": "再試行。失敗したリクエストは三回再試行する", "b": "リクエスト。失敗したリクエストを再試行しない"}
+{"lang": "ja", "related": true, "a": "コメント。すべての公開関数にコメントを書く", "b": "コメント規則。自明な関数にはコメントを書かない"}
+{"lang": "ja", "related": false, "a": "秘密情報。秘密情報をリポジトリに保存しない", "b": "ページ分割。一覧は五十件ずつ返す"}
+{"lang": "ja", "related": false, "a": "エラー。エラーは操作名で包む", "b": "言語。顧客には相手の言語で返信する"}
+{"lang": "ja", "related": false, "a": "会議。会議は九時に始まる", "b": "フォント。画面はシステムフォントを使う"}
+{"lang": "en", "related": true, "a": "Package manager. Install dependencies with npm", "b": "Package manager. Install dependencies with pnpm instead. The old lockfile drifted between machines and broke two releases, so the team migrated, removed the npm lockfile and updated the build images."}
+{"lang": "es", "related": true, "a": "Reintentos. Reintentá las peticiones fallidas tres veces", "b": "Reintentos. No reintentes las peticiones fallidas. Los pagos se duplicaron la semana pasada porque el servidor había procesado la primera llamada antes de que se cortara la conexión."}
+{"lang": "de", "related": true, "a": "Kommentare. Jede öffentliche Funktion kommentieren", "b": "Kommentare. Öffentliche Funktionen nur kommentieren, wenn ihr Zweck nicht offensichtlich ist. Die vielen wiederholenden Kommentare sind schnell veraltet und haben neue Kollegen mehrfach in die Irre geführt."}
+{"lang": "ru", "related": true, "a": "Пакеты. Устанавливайте зависимости через npm", "b": "Пакеты. Устанавливайте зависимости через pnpm. Старый файл блокировки расходился между машинами и дважды сломал выпуск, поэтому команда перешла на новый инструмент и обновила образы сборки."}
+{"lang": "zh", "related": true, "a": "重试。失败的请求重试三次", "b": "重试。失败的请求不要重试。上周出现了重复扣款，因为服务器在连接断开之前已经处理了第一次调用。"}
+{"lang": "ja", "related": true, "a": "コメント。すべての公開関数にコメントを書く", "b": "コメント。公開関数のコメントは目的が分かりにくい場合だけ書く。繰り返しの多いコメントはすぐ古くなり、新しい担当者を何度も混乱させた。"}
+{"lang": "en", "related": false, "a": "Code comments. Comment only non-obvious decisions", "b": "Database backups. Nightly snapshots are copied to a second region and restored every month into a scratch environment, because an untested backup was found to be empty during an outage."}
+{"lang": "es", "related": false, "a": "Secretos. Nunca guardes secretos en el repositorio", "b": "Copias de seguridad. Cada noche se copian las instantáneas a otra región y una vez al mes se restauran en un entorno de prueba, porque una copia sin probar apareció vacía durante una caída."}
+{"lang": "de", "related": false, "a": "Geheimnisse. Niemals Geheimnisse im Repository speichern", "b": "Datensicherung. Jede Nacht werden Abzüge in eine zweite Region kopiert und monatlich in einer Testumgebung eingespielt, weil eine ungeprüfte Sicherung bei einem Ausfall leer war."}
+{"lang": "ru", "related": false, "a": "Секреты. Никогда не храните секреты в репозитории", "b": "Резервные копии. Каждую ночь снимки копируются в другой регион и раз в месяц разворачиваются в тестовой среде, потому что непроверенная копия оказалась пустой во время аварии."}
+{"lang": "zh", "related": false, "a": "密钥。绝不把密钥存进仓库", "b": "备份。每晚把快照复制到另一个地区，每个月在测试环境里恢复一次，因为故障时发现过一份从未验证的备份是空的。"}
+{"lang": "ja", "related": false, "a": "秘密情報。秘密情報をリポジトリに保存しない", "b": "バックアップ。毎晩スナップショットを別の地域へ複製し、毎月試験環境で復元する。障害の際に未確認の控えが空だったことがあるためだ。"}

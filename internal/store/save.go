@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oklog/ulid/v2"
 
@@ -68,7 +69,7 @@ var (
 	// rePunct strips punctuation while keeping word chars, whitespace, and
 	// hyphens, matching the FTS5 tokenizer (`unicode61 tokenchars=_-`) so the
 	// BM25 query and Jaccard token set index the same atoms.
-	rePunct      = regexp.MustCompile(`[^\w\s\-]`)
+	rePunct      = regexp.MustCompile(`[^\p{L}\p{M}\p{N}_\s\-]`)
 	reWhitespace = regexp.MustCompile(`\s+`)
 	// reRedactionToken matches the bracketed replacement tokens that Scrub
 	// inserts. Used by isEmptyAfterScrub to decide whether the post-scrub
@@ -940,7 +941,7 @@ func dedupeTokens(body string) ([]string, map[string]struct{}) {
 	set := make(map[string]struct{}, len(words))
 	terms := make([]string, 0, len(words))
 	for _, w := range words {
-		if len(w) <= 2 {
+		if utf8.RuneCountInString(w) <= 2 {
 			continue
 		}
 		if _, ok := set[w]; ok {

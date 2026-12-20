@@ -73,12 +73,15 @@ def check(root):
            "Lean = false")
 
     reject(root, "formal/lean/Candidates.lean", ".take 3", ".take 2", "ids [c 4 1 2")
-    reject(root, "internal/store/judge.go", "relatedFloorNum = 7", "relatedFloorNum = 8",
+    reject(root, "internal/store/judge.go", "relatedFloorNum = 9", "relatedFloorNum = 12",
            ", Lean = ")
     reject(root, "formal/lean/Judgment.lean", "if confirmed then .retire else .reject",
            "if confirmed || true then .retire else .reject", "Judgment.lean")
     reject(root, "internal/store/judge.go", 'return "retired", confirmed', 'return "retired", true',
            "Go = retired, Lean = rejected")
+
+    reject(root, "internal/store/judge.go", "return !unicode.IsLetter(r) && ",
+           "return !(r < 128 && unicode.IsLetter(r)) && ", "related pairs")
 
     hook = "cmd/droids-mem/session_recall.go"
     reject(root, hook, "projectSize/5 {", "projectSize/4 {",

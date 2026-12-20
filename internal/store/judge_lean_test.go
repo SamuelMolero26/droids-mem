@@ -20,10 +20,10 @@ func TestCandidates_LeanConformance(t *testing.T) {
 		var cands []store.Scored
 		for id := range rng.IntN(8) {
 			// Small numbers so ties and the exact floor come up often.
-			union := 1 + rng.IntN(20)
-			c := store.Scored{ID: strconv.Itoa(id + 1), Inter: rng.IntN(union + 1), Union: union}
+			size := 1 + rng.IntN(20)
+			c := store.Scored{ID: strconv.Itoa(id + 1), Inter: rng.IntN(size + 1), Size: size}
 			cands = append(cands, c)
-			rows = append(rows, fmt.Sprintf("%s:%d:%d:true", c.ID, c.Inter, c.Union))
+			rows = append(rows, fmt.Sprintf("%s:%d:%d:true", c.ID, c.Inter, c.Size))
 		}
 		rng.Shuffle(len(cands), func(i, j int) { cands[i], cands[j] = cands[j], cands[i] })
 		args = append(args, strings.Join(rows, ";"))

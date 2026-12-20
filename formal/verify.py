@@ -12,6 +12,7 @@ REQUIRED = {
     "internal/store": {
         "TestProject_LeanIsolation",
         "TestIdentity_LeanConformance",
+        "TestRelated_LabelledLanguages",
         "TestCandidates_LeanConformance",
         "TestJudge_LeanConformance",
         "TestSearch_LeanPagination",
