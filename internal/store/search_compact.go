@@ -42,6 +42,8 @@ type SearchCompactRow struct {
 	// AuthoredAt (unix seconds) is when the lesson was originally written; for
 	// imported rows it predates created_at. It is the agent's age signal.
 	AuthoredAt int64 `json:"authored_at"`
+	// ConflictsWith names lessons judged to contradict this one.
+	ConflictsWith []string `json:"conflicts_with,omitempty"`
 }
 
 // SearchCompactResponse is the list envelope both transports emit.
@@ -71,6 +73,7 @@ func ToCompactSearchResponse(resp *SearchResponse, help string) SearchCompactRes
 			TaskType:       r.TaskType,
 			LearnedPreview: LearnedPreview(r.Learned),
 			AuthoredAt:     r.AuthoredAt,
+			ConflictsWith:  r.ConflictsWith,
 		})
 	}
 	if len(out.Results) > 0 {

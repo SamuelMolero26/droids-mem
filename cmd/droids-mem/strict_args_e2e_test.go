@@ -15,6 +15,7 @@ import (
 // JSON encoding. It runs over HTTP only: both transports share one server
 // constructor (newMCPServer).
 func TestE2E_StrictToolArgs(t *testing.T) {
+	t.Setenv("DROIDS_MEM_PROJECT", "strict")
 	repo := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repo, "pkg"), 0o750); err != nil {
 		t.Fatal(err)
@@ -39,6 +40,7 @@ func TestE2E_StrictToolArgs(t *testing.T) {
 		"mem_context":      `{"task_type":"strict","bogus_key":1}`,
 		"mem_get":          `{"id":"01ARZ3NDEKTSV4RRFFQ69G5FAV","bogus_key":1}`,
 		"mem_corpus":       `{"bogus_key":1}`,
+		"mem_judge":        `{"id":"a","other_id":"b","verdict":"unsure","bogus_key":1}`,
 		"graph_symbol":     `{"repo":` + r + `,"symbol":"Alpha","bogus_key":1}`,
 		"graph_package":    `{"repo":` + r + `,"package":"pkg","bogus_key":1}`,
 		"graph_build_wait": `{"repo":` + r + `,"bogus_key":1}`,

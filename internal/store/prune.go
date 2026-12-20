@@ -135,9 +135,8 @@ func pruneFilter(req PruneRequest) (string, []any) {
 
 // ---------- suggest-dupes (ADR-0010) ----------
 
-// DefaultSuggestThreshold relaxes the save-time jaccardDupeThreshold (0.85)
-// for offline cluster discovery: a save-time false positive silently loses a
-// save, a suggestion false positive costs a human a glance.
+// DefaultSuggestThreshold is loose on purpose: nothing is deleted without an
+// operator, so a suggestion false positive costs a human a glance.
 const DefaultSuggestThreshold = 0.6
 
 type DupeMember struct {
@@ -347,7 +346,7 @@ func loadDupeRows(ctx context.Context, conn *sql.Conn, req SuggestDupesRequest) 
 	return out, rows.Err()
 }
 
-// dupeQuery builds the same query the save-time near-duplicate check uses.
+// dupeQuery builds the same query the save-time related-lesson query uses.
 func dupeQuery(text string) string {
 	terms, _ := dedupeTokens(text)
 	if len(terms) == 0 {

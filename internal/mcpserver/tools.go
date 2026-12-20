@@ -21,6 +21,34 @@ func registerTools(s *server.MCPServer, st *store.Store) {
 	s.AddTool(contextToolDef(), mcp.NewTypedToolHandler(contextHandler(st)))
 	s.AddTool(getToolDef(), mcp.NewTypedToolHandler(getHandler(st)))
 	s.AddTool(corpusToolDef(), mcp.NewTypedToolHandler(corpusHandler(st)))
+	s.AddTool(judgeToolDef(), mcp.NewTypedToolHandler(judgeHandler(st)))
+}
+
+// ---------- mem_judge ----------
+
+func judgeToolDef() mcp.Tool {
+	return mcp.NewTool("mem_judge",
+		mcp.WithDescription("Record how two lessons of the same kind relate. mem_get both before supersedes."),
+		mcp.WithString("id", mcp.Required(),
+			mcp.Description("For supersedes, the one that stays.")),
+		mcp.WithString("other_id", mcp.Required(),
+			mcp.Description("The other lesson.")),
+		mcp.WithString("verdict", mcp.Required(),
+			mcp.Description("supersedes deletes other_id; conflicts keeps both, flagged."),
+			mcp.Enum("compatible", "conflicts", "supersedes", "unsure")),
+		mcp.WithBoolean("confirmed",
+			mcp.Description("Required for supersedes. Ask the user first for rules and architecture.")),
+	)
+}
+
+func judgeHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, store.JudgeRequest) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, _ mcp.CallToolRequest, a store.JudgeRequest) (*mcp.CallToolResult, error) {
+		resp, err := st.Judge(ctx, a)
+		if err != nil {
+			return toolErr(err), nil
+		}
+		return toolJSON(resp)
+	}
 }
 
 // ---------- mem_save ----------
@@ -41,33 +69,33 @@ type saveArgs struct {
 
 func saveToolDef() mcp.Tool {
 	return mcp.NewTool("mem_save",
-		mcp.WithDescription("Save a reusable lesson, unprompted: a fix that worked, a repeatable approach, a user correction. Combined title + what + learned + tags: max 6144 bytes. Returns the saved or matched id, the session_id, and a scrub block if sensitive content was redacted."),
+		mcp.WithDescription("Save a reusable lesson, unprompted: a fix, an approach, a user correction. Max 6144 bytes in all. Judge each returned 'related' lesson with mem_judge before replying; if you cannot tell which holds, record conflicts, then ask the user."),
 		mcp.WithString("kind", mcp.Required(),
 			mcp.Description("Memory kind."),
 			mcp.Enum("error_resolution", "task_pattern", "user_rule", "session_summary"),
 		),
 		mcp.WithString("title", mcp.Required(),
-			mcp.Description("One-line imperative summary. Max 200 bytes.")),
+			mcp.Description("One-line summary.")),
 		mcp.WithString("what", mcp.Required(),
-			mcp.Description("What happened or was attempted. Max 8192 bytes.")),
+			mcp.Description("What happened.")),
 		mcp.WithString("learned", mcp.Required(),
-			mcp.Description("The insight to apply next time. Max 4096 bytes.")),
+			mcp.Description("What to do next time.")),
 		mcp.WithString("task_type", mcp.Required(),
-			mcp.Description("Workflow tag, e.g. the repo name. Scopes context retrieval and session_summary retention.")),
+			mcp.Description("Project slug: the repo name.")),
 		mcp.WithString("tags",
-			mcp.Description("Space-delimited tokens. Max 500 bytes. Stored unscrubbed: no secrets.")),
+			mcp.Description("Space-separated. Never secrets.")),
 		mcp.WithString("scope",
-			mcp.Description("'personal' (default) or 'shared'. Only 'shared' enters the share pool."),
+			mcp.Description("'personal' (default) or 'shared' (enters the share pool)."),
 			mcp.Enum("personal", "shared"),
 		),
 		mcp.WithString("session_id",
-			mcp.Description("Session id from mem_context. Omit on a Run's first save to mint one.")),
+			mcp.Description("From mem_context.")),
 		mcp.WithBoolean("force",
-			mcp.Description("Human correction: overwrite the fingerprint-matched memory instead of skipping.")),
+			mcp.Description("Overwrite an exact duplicate.")),
 		mcp.WithString("supersedes",
-			mcp.Description("Id of a memory this save replaces; hard-deleted on successful insert (needs same kind/task_type/scope, else no-op). Response echoes 'superseded' with that id.")),
+			mcp.Description("Id this replaces and deletes; same kind and scope.")),
 		mcp.WithBoolean("dry_run",
-			mcp.Description("Preview without persisting: full validate → scrub → dedupe under the real write lock, then rollback. Returns {status:\"dry_run\", would, matched_id, reason}.")),
+			mcp.Description("Preview without writing.")),
 	)
 }
 
@@ -97,9 +125,12 @@ func saveHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, sav
 				"would":      resp.Status,
 				"matched_id": resp.MatchedID,
 				"reason":     resp.Reason,
+				"related":    resp.Related,
 				"session_id": resp.SessionID,
 			})
 		}
+		// The agent just sent this body; matched_id is enough to fetch ours.
+		resp.MatchedLearned = ""
 		return toolJSON(resp)
 	}
 }
@@ -116,23 +147,21 @@ type searchArgs struct {
 
 func searchToolDef() mcp.Tool {
 	return mcp.NewTool("mem_search",
-		mcp.WithDescription(`BM25 full-text search over memories, re-ranked by token overlap. Use mid-run on a topic shift or a gap mem_context missed. For code structure use graph_symbol/graph_package.
-
-Results are ranked previews: learned_preview is the first 500 chars (with a total-length marker if truncated); mem_get an id for the full body. authored_at (unix seconds) is when the lesson was written (imports predate created_at); verify old lessons against current code. On total == 0, a display-only message names the empty state; gate on total, not message.`),
+		mcp.WithDescription("Search lessons mid-run, on a topic shift or a gap. Returns previews; mem_get an id for the body. authored_at is unix seconds: verify old lessons."),
 		mcp.WithString("query", mcp.Required(),
 			mcp.Description("Search phrase.")),
 		mcp.WithString("task_type",
-			mcp.Description("Filter to one project. Ignored when all_projects=true.")),
+			mcp.Description("Bound project only.")),
 		mcp.WithString("kind",
 			mcp.Description("Kind filter."),
 			mcp.Enum("error_resolution", "task_pattern", "user_rule", "session_summary"),
 		),
 		mcp.WithInteger("limit",
-			mcp.Description("Max results (default 5, max 20)."),
+			mcp.Description("Default 5, max 20."),
 			mcp.DefaultNumber(5), mcp.Min(1), mcp.Max(20),
 		),
 		mcp.WithBoolean("all_projects",
-			mcp.Description("Search every task_type (default false): for problems spanning repos, or when the owning project is unknown.")),
+			mcp.Description("Search every project.")),
 	)
 }
 
@@ -171,15 +200,15 @@ type contextEnvelope struct {
 
 func contextToolDef() mcp.Tool {
 	return mcp.NewTool("mem_context",
-		mcp.WithDescription("Load the byte-bounded orientation bundle for a task_type. Call first at every task start: task_type = the git repo name, query = a short task description. Bodies that do not fit become stubs or categorized omissions; use mem_get for stubs and mem_search then mem_get for omissions. Returns a session_id for later mem_save calls."),
+		mcp.WithDescription("Call first, with a short task query. Returns lessons and a session_id for mem_save. mem_get expands stubs."),
 		mcp.WithString("task_type", mcp.Required(),
-			mcp.Description("Workflow tag scoping the bundle.")),
+			mcp.Description("Project slug: the repo name.")),
 		mcp.WithString("query",
-			mcp.Description("Short task description; ranks the browse tier by relevance. Absent or punctuation-only ranks by recency, missing older lessons. Invalid with mode=refresh.")),
+			mcp.Description("Ranks by relevance; empty ranks by recency.")),
 		mcp.WithString("mode",
-			mcp.Description("orient (default: prioritized bodies + browse snippets/stubs), deep (more full bodies within the same byte budget), refresh (always tier only).")),
+			mcp.Description("orient (default), deep (more bodies), refresh (rules and last session).")),
 		mcp.WithString("session_id",
-			mcp.Description("Omit only on a Run's first call (mints one). On later calls (topic pivot, mode=refresh) pass it back, or the Run's memories split across two ids.")),
+			mcp.Description("Reuse after the first call.")),
 	)
 }
 
@@ -206,6 +235,18 @@ func contextHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, 
 		if resp.OmittedCount > 0 {
 			resp.Help = append(resp.Help, "Call mem_search for omitted memories, then mem_get with a result id")
 		}
+		trim := func(m *store.ContextMemory) {
+			m.Tier, m.CreatedAt, m.ExpandCount, m.LastExpandedAt = "", 0, 0, 0
+		}
+		if resp.LastSession != nil {
+			trim(resp.LastSession)
+		}
+		for i := range resp.UserRules {
+			trim(&resp.UserRules[i])
+		}
+		for i := range resp.Browse {
+			trim(&resp.Browse[i])
+		}
 		return toolJSONBounded(
 			contextEnvelope{SessionID: sid, Context: resp},
 			store.MaxContextResponseBytes,
@@ -221,9 +262,9 @@ type getArgs struct {
 
 func getToolDef() mcp.Tool {
 	return mcp.NewTool("mem_get",
-		mcp.WithDescription("Fetch one memory's full body by id (a mem_context stub id or mem_search result id). Expand a stub before relying on it; list responses carry only previews."),
+		mcp.WithDescription("Fetch one lesson in full."),
 		mcp.WithString("id", mcp.Required(),
-			mcp.Description("Memory id, e.g. 'mem_01J...'.")),
+			mcp.Description("Memory id.")),
 	)
 }
 
@@ -236,6 +277,8 @@ func getHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, getA
 		if m == nil {
 			return mcp.NewToolResultError(fmt.Sprintf("memory %q not found", a.ID)), nil
 		}
+		// Telemetry and dedupe internals cost tokens and inform nothing.
+		m.Fingerprint, m.SessionID, m.CreatedAt, m.UpdatedAt, m.ExpandCount, m.LastExpandedAt = "", "", 0, 0, 0, 0
 		return toolJSON(m)
 	}
 }
@@ -265,9 +308,9 @@ type corpusResponse struct {
 
 func corpusToolDef() mcp.Tool {
 	return mcp.NewTool("mem_corpus",
-		mcp.WithDescription("Corpus census: task_types with counts, kind breakdown, total, and recent session_summary titles (newest first, each with origin manual/auto). Call only when unsure which task_type this project uses, or to check corpus health."),
+		mcp.WithDescription("Counts by task_type and kind, plus recent session titles. Only if unsure of the task_type."),
 		mcp.WithInteger("limit",
-			mcp.Description("Max recent_sessions (default 5, max 20)."),
+			mcp.Description("Default 5, max 20."),
 			mcp.DefaultNumber(5), mcp.Min(1), mcp.Max(20),
 		),
 	)
@@ -297,6 +340,11 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 		sessions, err := st.RecentSummaries(ctx, limit)
 		if err != nil {
 			return toolErr(err), nil
+		}
+
+		// recent_sessions already carries the titles.
+		for i := range types {
+			types[i].LatestSession = ""
 		}
 
 		stubs := make([]RecentSessionStub, 0, len(sessions.Sessions))

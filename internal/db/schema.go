@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS meta (
     value TEXT NOT NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_fingerprint ON memories(fingerprint);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memories_fingerprint ON memories(fingerprint, task_type, kind);
 -- idx_memories_kind stands alone because kind is the SECOND column of the
 -- composite below, so no leftmost prefix covers a kind-only lookup. There is
 -- deliberately no idx_memories_task_type: task_type IS the composite's leftmost
@@ -129,6 +129,27 @@ CREATE TABLE IF NOT EXISTS memory_files (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (session_id, file_path)
 );
+
+-- Pairs a save surfaced for the agent to judge. An edit or delete of either
+-- side drops the pair, so no verdict outlives the text it judged.
+CREATE TABLE IF NOT EXISTS memory_pairs (
+    new_id     TEXT    NOT NULL,
+    old_id     TEXT    NOT NULL,
+    verdict    TEXT    NOT NULL DEFAULT 'pending'
+        CHECK(verdict IN ('pending','compatible','conflicts','stale')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (new_id, old_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_pairs_old ON memory_pairs(old_id);
+CREATE TRIGGER IF NOT EXISTS memory_pairs_ad
+AFTER DELETE ON memories BEGIN
+    DELETE FROM memory_pairs WHERE new_id = OLD.id OR old_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS memory_pairs_au
+AFTER UPDATE OF title, what, learned ON memories
+WHEN OLD.title IS NOT NEW.title OR OLD.what IS NOT NEW.what OR OLD.learned IS NOT NEW.learned BEGIN
+    UPDATE memory_pairs SET verdict = 'stale' WHERE new_id = OLD.id OR old_id = OLD.id;
+END;
 `
 
 // FTSSchema is the FTS5 virtual table + the three sync triggers (AI/AD/AU)

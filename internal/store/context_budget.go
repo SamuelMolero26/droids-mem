@@ -59,6 +59,10 @@ func buildContextResponseConn(
 		return nil, err
 	}
 	resp.UserRulesTotal = rulesTotal
+	// Set before selection so the budget accounts for it.
+	if resp.PendingReviews, err = pendingReviewsConn(ctx, conn, taskType); err != nil {
+		return nil, err
+	}
 
 	selected := candidates
 	selectedByKind := map[string]int{}
@@ -137,7 +141,7 @@ func fetchContextCandidatesConn(
 	ftsQuery string,
 	mode ContextMode,
 ) ([]contextCandidate, map[string]int, int, error) {
-	candidates := make([]contextCandidate, 0, contextRuleCandidateCap+browseErrorLimit+browseTaskLimit+1)
+	candidates := make([]contextCandidate, 0, maxAlwaysTierUserRules+contextRuleStubs+browseErrorLimit+browseTaskLimit+1)
 	expected := map[string]int{}
 
 	last, err := fetchContextMetadataConn(ctx, conn, "", taskType, "session_summary", 1, "always")
@@ -157,7 +161,7 @@ func fetchContextCandidatesConn(
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	ruleLimit := contextRuleCandidateCap
+	ruleLimit := maxAlwaysTierUserRules + contextRuleStubs
 	if mode == ModeRefresh {
 		ruleLimit = maxAlwaysTierUserRules
 		expected["user_rule"] = min(rulesTotal, maxAlwaysTierUserRules)
@@ -280,7 +284,7 @@ func fetchContextMetadataConn(
 	tier string,
 ) ([]ContextMemory, error) {
 	const columns = `m.id, m.kind, m.title, m.created_at, m.authored_at,
-		m.expand_count, COALESCE(m.last_expanded_at, 0)`
+		m.expand_count, COALESCE(m.last_expanded_at, 0), ` + conflictsColumn
 	var (
 		rows *sql.Rows
 		err  error
@@ -311,6 +315,7 @@ func fetchContextMetadataConn(
 	out := []ContextMemory{}
 	for rows.Next() {
 		var memory ContextMemory
+		var conflicts sql.NullString
 		if err := rows.Scan(
 			&memory.ID,
 			&memory.Kind,
@@ -319,10 +324,12 @@ func fetchContextMetadataConn(
 			&memory.AuthoredAt,
 			&memory.ExpandCount,
 			&memory.LastExpandedAt,
+			&conflicts,
 		); err != nil {
 			return nil, fmt.Errorf("scan context metadata (%s): %w", kind, err)
 		}
 		memory.Tier = tier
+		memory.ConflictsWith = conflictIDs(conflicts)
 		out = append(out, memory)
 	}
 	if err := rows.Err(); err != nil {

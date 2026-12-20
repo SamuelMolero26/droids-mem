@@ -170,11 +170,12 @@ func rewriteAllRows(ctx context.Context, conn *sql.Conn, summary *MigrateSummary
 
 	summary.RowsScanned = len(states)
 
-	// fpOwners maps each post-scrub fingerprint to the first row holding it,
+	// fpOwners mirrors the unique index, including project and kind,
 	// so a re-fingerprint collision is detected in the collect pass — BEFORE
 	// the apply pass issues any UPDATE. The txn rollback remains the backstop
 	// for anything this misses (e.g. a DB-level UNIQUE violation).
-	fpOwners := make(map[string]string, len(states))
+	type fingerprintKey struct{ fp, taskType, kind string }
+	fpOwners := make(map[fingerprintKey]string, len(states))
 	for i := range states {
 		// The scrub pass is pure Go between SQL statements, so without this a
 		// cancelled caller would keep scrubbing the whole corpus before the
@@ -192,12 +193,13 @@ func rewriteAllRows(ctx context.Context, conn *sql.Conn, summary *MigrateSummary
 		st.title = titleOut
 		st.what = whatOut
 		st.learned = learnedOut
-		st.fp = fingerprint(st.taskType, st.kind, st.title, st.learned)
+		st.fp = db.Fingerprint(st.taskType, st.kind, st.title, st.learned)
 
-		if owner, exists := fpOwners[st.fp]; exists {
+		key := fingerprintKey{fp: st.fp, taskType: st.taskType, kind: st.kind}
+		if owner, exists := fpOwners[key]; exists {
 			return &FingerprintCollisionError{RowID: st.id, CollidesWith: owner, Fingerprint: st.fp}
 		}
-		fpOwners[st.fp] = st.id
+		fpOwners[key] = st.id
 
 		if st.report.RedactionCount > 0 {
 			summary.RowsWithRedactions++

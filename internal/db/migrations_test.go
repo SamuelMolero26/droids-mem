@@ -334,16 +334,13 @@ func ftsTableSQL(t *testing.T, conn *sql.DB) string {
 }
 
 // TestInit_FreshMatchesMigratedShape proves SM-R6: every historical path
-// vN→current (N = 0..9) converges to a schema byte-identical to fresh for all
+// vN→current converges to a schema byte-identical to fresh for all
 // user objects, after whitespace normalization. It is also the ONLY guard
 // against gen_fixtures.sh's inline rung SQL drifting from the Go consts — if
 // the script's copy diverges, the checked-in fixture fails convergence here.
-//
-// v8 matters most in practice: it is the shipped version real installs sit at,
-// so v8→current is the upgrade path almost every user actually runs.
 func TestInit_FreshMatchesMigratedShape(t *testing.T) {
 	const porterTokenizer = "tokenize='porter unicode61 tokenchars ''_-'''"
-	for _, v := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9} {
+	for v := range db.CurrentSchemaVersion {
 		t.Run(fmt.Sprintf("v%d", v), func(t *testing.T) {
 			fresh := newTestDB(t)
 			migrated := loadFixture(t, fmt.Sprintf("schema_v%d.sql", v))
@@ -573,10 +570,11 @@ func TestMigrate_V6toV7RedefinesIndexes(t *testing.T) {
 	got := indexDefs(t, conn)
 	want := []string{
 		"idx_memories_created_at(created_at DESC,id DESC)",
-		"idx_memories_fingerprint(fingerprint)",
+		"idx_memories_fingerprint(fingerprint,task_type,kind)",
 		"idx_memories_kind(kind)",
 		"idx_memories_origin_created(origin,created_at DESC,id DESC)",
 		"idx_memories_task_kind_created(task_type,kind,created_at DESC,id DESC)",
+		"idx_memory_pairs_old(old_id)",
 		// No idx_memories_task_type: task_type is the composite's leftmost
 		// column, so idx_memories_task_kind_created already serves every
 		// task_type-only lookup and the v6→v7 rung drops the standalone index.
@@ -585,6 +583,35 @@ func TestMigrate_V6toV7RedefinesIndexes(t *testing.T) {
 	}
 	if !equalStringSlices(got, want) {
 		t.Errorf("migrated index definitions = %v, want %v", got, want)
+	}
+}
+
+func TestMigrate_ProjectFingerprintUniqueness(t *testing.T) {
+	conn := loadFixture(t, "schema_v10.sql")
+	insert := func(id, task, kind string) error {
+		_, err := conn.ExecContext(t.Context(), `
+			INSERT INTO memories (id, session_id, task_type, kind, title, what, learned, fingerprint, created_at, updated_at)
+			VALUES (?, 's', ?, ?, 'original', 'context', 'lesson', 'same', 1, 1)`, id, task, kind)
+		return err
+	}
+	if err := insert("old", "a.b", "user_rule"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Init(conn); err != nil {
+		t.Fatal(err)
+	}
+	// Init rekeyed the row; restore the seeded key so only the index is tested.
+	if _, err := conn.ExecContext(t.Context(), `UPDATE memories SET fingerprint = 'same'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert("other", "ab", "user_rule"); err != nil {
+		t.Fatalf("different project rejected: %v", err)
+	}
+	if err := insert("pattern", "a.b", "task_pattern"); err != nil {
+		t.Fatalf("different kind rejected: %v", err)
+	}
+	if err := insert("duplicate", "a.b", "user_rule"); err == nil {
+		t.Fatal("same-project duplicate accepted or original lost")
 	}
 }
 

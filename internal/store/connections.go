@@ -32,6 +32,9 @@ type Neighbor struct {
 // connection is just "most related", not "duplicate". Read-only and
 // non-counting; the seed is excluded and zero-overlap candidates are dropped.
 func (s *Store) Neighbors(ctx context.Context, id string, limit int) ([]Neighbor, error) {
+	if s.project != nil && *s.project == "" {
+		return nil, s.checkProject("")
+	}
 	if strings.TrimSpace(id) == "" {
 		return nil, &ValidationError{Field: "id", Message: "required"}
 	}
@@ -42,7 +45,8 @@ func (s *Store) Neighbors(ctx context.Context, id string, limit int) ([]Neighbor
 	// Load the seed's searchable text in one shot.
 	var title, what, learned, tags string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT title, what, learned, tags FROM memories WHERE id = ?`, id,
+		`SELECT title, what, learned, tags FROM memories
+		 WHERE id = ? AND (? IS NULL OR task_type = ?)`, id, s.project, s.project,
 	).Scan(&title, &what, &learned, &tags)
 	if errors.Is(err, sql.ErrNoRows) {
 		return []Neighbor{}, nil
@@ -63,9 +67,10 @@ func (s *Store) Neighbors(ctx context.Context, id string, limit int) ([]Neighbor
 		JOIN memories m ON m.rowid = fts.rowid
 		WHERE memories_fts MATCH ?
 		AND m.id != ?
+		AND (? IS NULL OR m.task_type = ?)
 		ORDER BY bm25(memories_fts, 3, 1, 2, 1)
 		LIMIT ?
-	`, query, id, bm25CandidateLimit)
+	`, query, id, s.project, s.project, bm25CandidateLimit)
 	if err != nil {
 		return nil, fmt.Errorf("neighbors candidates: %w", err)
 	}

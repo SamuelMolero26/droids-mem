@@ -10,17 +10,17 @@ import (
 
 type Memory struct {
 	ID             string `json:"id"`
-	SessionID      string `json:"session_id"`
+	SessionID      string `json:"session_id,omitempty"`
 	TaskType       string `json:"task_type"`
 	Kind           string `json:"kind"`
 	Title          string `json:"title"`
 	What           string `json:"what"`
 	Learned        string `json:"learned"`
 	Tags           string `json:"tags"`
-	Fingerprint    string `json:"fingerprint"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
-	ExpandCount    int    `json:"expand_count"`
+	Fingerprint    string `json:"fingerprint,omitempty"`
+	CreatedAt      int64  `json:"created_at,omitempty"`
+	UpdatedAt      int64  `json:"updated_at,omitempty"`
+	ExpandCount    int    `json:"expand_count,omitempty"`
 	LastExpandedAt int64  `json:"last_expanded_at,omitempty"`
 	// Scope ('personal'|'shared') is populated by List and GetRow — the in-process
 	// TUI sharing surface renders it. RecentSessions leaves it "".
@@ -32,6 +32,8 @@ type Memory struct {
 	// mem_context rows as the agent-facing age signal; the MCP instructions
 	// teach how to read it.
 	AuthoredAt int64 `json:"authored_at"`
+	// Related lists pending and conflicting neighbours; set by Get.
+	Related []Connection `json:"related,omitempty"`
 }
 
 type ListRequest struct {
@@ -172,11 +174,15 @@ func (s *Store) recent(ctx context.Context, where string, limit int) (*RecentSes
 // anywhere an internal lookup must not be mistaken for agent consumption.
 // Agent-facing callers (CLI `get`, MCP `mem_get`) want Get instead.
 func (s *Store) GetRow(ctx context.Context, id string) (*Memory, error) {
+	if s.project != nil && *s.project == "" {
+		return nil, s.checkProject("")
+	}
 	if strings.TrimSpace(id) == "" {
 		return nil, &ValidationError{Field: "id", Message: "required"}
 	}
 
-	m, err := scanMemory(s.db.QueryRowContext(ctx, `SELECT `+memoryCols+` FROM memories WHERE id = ?`, id))
+	m, err := scanMemory(s.db.QueryRowContext(ctx, `SELECT `+memoryCols+`
+		FROM memories WHERE id = ? AND (? IS NULL OR task_type = ?)`, id, s.project, s.project))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -249,5 +255,10 @@ func (s *Store) Get(ctx context.Context, id string) (*Memory, error) {
 	}
 	s.recordExpansion(ctx, m.ID)
 	// Re-read to include the updated expand signal. Cheap: single-row pk lookup.
-	return s.GetRow(ctx, id)
+	m, err = s.GetRow(ctx, id)
+	if err != nil || m == nil {
+		return m, err
+	}
+	m.Related, err = s.connections(ctx, id)
+	return m, err
 }

@@ -7,6 +7,24 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- **Related lessons work beyond English.** They are matched on character
+  trigrams of `title` and `learned`, measured against the shorter of the two,
+  so other scripts, word forms and long rewrites are found. Search re-ranking
+  now counts words in any script.
+- **`mem_context` lists at most 15 user rules** (5 with bodies, 10 titles).
+  Projects with many rules no longer crowd out every other lesson; the rest are
+  counted in `omitted_count` and found with `mem_search`.
+- **Smaller MCP surface.** Shorter tool descriptions, and `mem_get` and
+  `mem_context` no longer send internal telemetry fields.
+- **Similar lessons are no longer skipped.** The 0.85 near-duplicate skip is
+  gone: a save returns up to three `related` lessons, and the new `mem_judge`
+  tool records them as compatible, conflicting or superseding. Conflicts are
+  flagged on search, context, get and prompt recall (schema v13).
+- **Exact dedupe now respects word order.** "Use tabs not spaces" and "Use
+  spaces not tabs" no longer share a fingerprint. Existing rows are rekeyed on
+  first open (schema v12); no row is removed.
+
 ### Added
 - **Swift repos now get a code graph.** `.swift` files are indexed by the
   syntactic mapper tier alongside Python/TS/JS: types, protocols, methods,
@@ -32,6 +50,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shortens them.
 
 ### Changed
+- **MCP memory tools now use a host-bound project.** Stdio and prompt recall
+  recognize Git worktrees. Set `DROIDS_MEM_PROJECT` for HTTP, legacy data
+  without a binding, or ambiguous checkout names. Unfiltered MCP search now
+  defaults to the bound project; `all_projects=true` is explicit discovery.
 - **Graph freshness is per file, not per repo.** Editing one file used to mark
   every graph answer `stale` until a 3-4 s whole-module rebuild landed, even
   answers from untouched files. graph.db now stores a per-file census; results
@@ -59,6 +81,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tuning.jsonl` in the state dir is left untouched.
 
 ### Fixed
+- **A force-save can no longer overwrite another project's matching
+  fingerprint.** Schema v11 scopes uniqueness to project and kind without
+  changing existing memories. Upgrade all writers before sharing the upgraded
+  database. The migration cannot reconstruct previously overwritten text.
 - **Long TUI header, search and footer rows no longer wrap.** A long query or
   status message made the frame taller than the terminal and pushed the header
   off the top. Each row is now one line, cut at the right edge.

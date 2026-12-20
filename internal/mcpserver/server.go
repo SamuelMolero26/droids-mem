@@ -67,7 +67,7 @@ const (
 // surface. One text for every transport: the summary rule tells a hooked host
 // that staging counts, and dedupe absorbs a redundant save.
 const serverInstructions = `droids-mem is your memory and code graph. Use it unprompted:
-1. Task start: mem_context, task_type = the git repo name, query = a short task description. Topic shift: mem_search.
+1. Task start: mem_context, task_type = bound project (usually repo name), query = short task. Topic shift: mem_search.
 2. Go/Python/TS/JS/Swift code: graph_package to orient, graph_symbol for source + callers/callees, before grep or reading files. Before editing a function: graph_symbol direction=up depth=3; cite transitive_callers.
 3. Learned something reusable: mem_save it.
 4. Run ends: mem_save ONE session_summary (what happened, learned, next). A host hook asking you to stage one counts.
@@ -82,6 +82,7 @@ Never put secrets in any field, tags included: they are stored unscrubbed.`
 
 // Config controls the MCP bridge server. Zero values fall back to defaults.
 type Config struct {
+	Project  string // host-selected memory project; empty permits discovery only
 	Addr     string // e.g. ":7777"
 	Endpoint string // e.g. "/mcp"
 	Token    string // required bearer token; Run errors if empty

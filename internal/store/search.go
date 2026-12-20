@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"slices"
 	"sort"
@@ -60,6 +61,8 @@ type SearchResult struct {
 	OverlapScore   float64 `json:"overlap_score"` // TokenOverlap(query, title+learned) — 0..1, higher = more literal token overlap
 	ExpandCount    int     `json:"expand_count"`
 	LastExpandedAt int64   `json:"last_expanded_at,omitempty"`
+	// ConflictsWith names lessons judged to contradict this one.
+	ConflictsWith []string `json:"conflicts_with,omitempty"`
 }
 
 type SearchResponse struct {
@@ -71,6 +74,15 @@ type SearchResponse struct {
 }
 
 func (s *Store) Search(ctx context.Context, req SearchRequest) (*SearchResponse, error) {
+	if s.project != nil && !req.AllProjects {
+		req.TaskType = strings.ToLower(strings.TrimSpace(req.TaskType))
+		if req.TaskType == "" {
+			req.TaskType = *s.project
+		}
+		if err := s.checkProject(req.TaskType); err != nil {
+			return nil, err
+		}
+	}
 	if strings.TrimSpace(req.Query) == "" {
 		return nil, &ValidationError{Field: "query", Message: "required"}
 	}
@@ -149,13 +161,13 @@ func (s *Store) Search(ctx context.Context, req SearchRequest) (*SearchResponse,
 	stmt := fmt.Sprintf(`
 		SELECT m.id, m.kind, m.title, m.learned, m.task_type, m.created_at, m.authored_at,
 		       bm25(memories_fts, 3, 1, 2, 1) AS rank,
-		       m.expand_count, COALESCE(m.last_expanded_at, 0)
+		       m.expand_count, COALESCE(m.last_expanded_at, 0), %s
 		FROM memories_fts fts
 		JOIN memories m ON m.rowid = fts.rowid
 		WHERE %s
 		ORDER BY rank
 		LIMIT ?
-	`, whereClause)
+	`, conflictsColumn, whereClause)
 
 	rows, err := s.db.QueryContext(ctx, stmt, pageArgs...)
 	if err != nil {
@@ -166,10 +178,12 @@ func (s *Store) Search(ctx context.Context, req SearchRequest) (*SearchResponse,
 	results := []SearchResult{}
 	for rows.Next() {
 		var r SearchResult
+		var conflicts sql.NullString
 		if err := rows.Scan(&r.ID, &r.Kind, &r.Title, &r.Learned, &r.TaskType, &r.CreatedAt, &r.AuthoredAt, &r.Score,
-			&r.ExpandCount, &r.LastExpandedAt); err != nil {
+			&r.ExpandCount, &r.LastExpandedAt, &conflicts); err != nil {
 			return nil, fmt.Errorf("scan result: %w", err)
 		}
+		r.ConflictsWith = conflictIDs(conflicts)
 		r.OverlapScore = TokenOverlap(req.Query, r.Title+" "+r.Learned)
 		results = append(results, r)
 	}

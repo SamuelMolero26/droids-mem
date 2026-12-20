@@ -309,6 +309,7 @@ func TestServeE2E_Handshake(t *testing.T) {
 // TestServeE2E_SaveRoundTrip covers the HTTP memory tool contract from context
 // and save through search, get, and corpus, including a rejected save.
 func TestServeE2E_SaveRoundTrip(t *testing.T) {
+	t.Setenv("DROIDS_MEM_PROJECT", "smoke")
 	s := startServer(t)
 	defer s.stop()
 	sid := s.initSession(t)
@@ -392,6 +393,56 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 	}
 	if _, ok := got["help"]; ok {
 		t.Errorf("get unexpectedly includes help: %v", got)
+	}
+}
+
+func TestServeE2E_JudgeRelatedLessons(t *testing.T) {
+	t.Setenv("DROIDS_MEM_PROJECT", "smoke")
+	s := startServer(t)
+	defer s.stop()
+	sid := s.initSession(t)
+	save := func(learned string) map[string]any {
+		return s.callTool(t, sid, "mem_save", map[string]any{
+			"kind": "user_rule", "title": "Indentation", "what": "style", "learned": learned, "task_type": "smoke",
+		})
+	}
+	old := save("Use tabs not spaces")["id"]
+	saved := save("Use spaces not tabs")
+	related, _ := saved["related"].([]any)
+	if len(related) != 1 || related[0].(map[string]any)["id"] != old {
+		t.Fatalf("save = %v, want the reversed rule as related", saved)
+	}
+	args := map[string]any{"id": saved["id"], "other_id": old, "verdict": "supersedes"}
+	if got := s.callTool(t, sid, "mem_judge", args); got["code"] != "rejected_verdict" {
+		t.Fatalf("unconfirmed supersedes = %v, want rejected_verdict", got)
+	}
+	args["confirmed"] = true
+	if got := s.callTool(t, sid, "mem_judge", args); got["state"] != "retired" || got["retired"] != old {
+		t.Fatalf("confirmed supersedes = %v, want retired %v", got, old)
+	}
+	if total := s.callTool(t, sid, "mem_corpus", map[string]any{})["total"]; total != float64(1) {
+		t.Errorf("corpus total = %v, want 1", total)
+	}
+}
+
+func TestServeE2E_ProjectBinding(t *testing.T) {
+	for _, project := range []string{"billing", ""} {
+		t.Run("project="+project, func(t *testing.T) {
+			t.Setenv("DROIDS_MEM_PROJECT", project)
+			s := startServer(t)
+			defer s.stop()
+			for range 2 {
+				sid := s.initSession(t)
+				isErr, text := s.callToolRaw(t, sid, "mem_save",
+					`{"kind":"user_rule","title":"db","what":"policy","learned":"use postgres","task_type":"inventory"}`)
+				if !isErr || !strings.Contains(text, "project") {
+					t.Fatalf("untrusted project write: %s", text)
+				}
+			}
+			if total := s.callTool(t, s.initSession(t), "mem_corpus", map[string]any{})["total"]; total != float64(0) {
+				t.Fatalf("rejected writes persisted: %v", total)
+			}
+		})
 	}
 }
 

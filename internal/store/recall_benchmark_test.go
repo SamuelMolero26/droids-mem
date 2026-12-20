@@ -214,7 +214,7 @@ func loadDistractors() []store.SaveRequest {
 		words := vocab[tt]
 		for i := range loadDistractorsPerTaskType {
 			// murmur3 fmix32 of (i, off, j): spreads picks like a seeded RNG
-			// would, so distractors stay below the near-duplicate threshold, but
+			// would, so distractors stay distinct, but
 			// is fixed.
 			pick := func(n, off int) string {
 				out := make([]string, n)

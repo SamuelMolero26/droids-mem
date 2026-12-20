@@ -11,8 +11,8 @@ import (
 const (
 	// warnDBSizeBytes: 80% of the PRD §3.2 25 MB storage target.
 	warnDBSizeBytes = 20 * 1024 * 1024
-	// warnRowCount: 80% of the ~10k-row ceiling the Jaccard dedupe threshold
-	// was tuned for (see jaccardDupeThreshold).
+	// warnRowCount: 80% of the ~10k-row ceiling similarity ranking
+	// was tuned for.
 	warnRowCount = 8000
 )
 
@@ -110,7 +110,7 @@ func growthWarnings(dbBytes, totalRows int64) []string {
 	}
 	if totalRows > warnRowCount {
 		warns = append(warns, fmt.Sprintf(
-			"%d memories, over the %d-row warning threshold; near-duplicate detection was tuned for <10k rows — review with `prune --suggest-dupes`",
+			"%d memories, over the %d-row warning threshold; similarity ranking was tuned for <10k rows — review with `prune --suggest-dupes`",
 			totalRows, warnRowCount))
 	}
 	return warns

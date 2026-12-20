@@ -8,6 +8,8 @@ import (
 
 type Store struct {
 	db *sql.DB
+	// nil is the operator handle. An empty binding is NOT operator access.
+	project *string
 }
 
 func New(db *sql.DB) *Store {

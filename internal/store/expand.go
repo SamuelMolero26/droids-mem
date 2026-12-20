@@ -23,8 +23,8 @@ func (s *Store) recordExpansion(ctx context.Context, id string) {
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE memories
 		SET expand_count = expand_count + 1, last_expanded_at = ?
-		WHERE id = ?
-	`, time.Now().Unix(), id); err != nil {
+		WHERE id = ? AND (? IS NULL OR task_type = ?)
+	`, time.Now().Unix(), id, s.project, s.project); err != nil {
 		log.Printf("expand signal: increment failed for %s: %v", id, err)
 	}
 }

@@ -23,7 +23,8 @@ func newMCPServer(cfg Config, st *store.Store) *server.MCPServer {
 		server.WithInputSchemaValidation(),
 		server.WithStrictInputSchemaDefault(),
 	)
-	registerTools(s, st)
+	// Background imports use the operator store, never the agent's binding.
+	registerTools(s, st.ForProject(cfg.Project))
 	if cfg.Graphs != nil {
 		registerGraphTools(s, cfg.Graphs)
 	}

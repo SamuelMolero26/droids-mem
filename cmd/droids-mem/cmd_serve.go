@@ -24,6 +24,8 @@ supported configuration — see future.todo "remote install".
 Requires DROIDS_MEM_MCP_TOKEN. Env overrides:
   DROIDS_MEM_MCP_ADDR     (default :7777)
   DROIDS_MEM_MCP_ENDPOINT (default /mcp)
+  DROIDS_MEM_PROJECT      project for scoped memory tools (required on HTTP;
+                          stdio can infer a new Git workspace)
 
 --stdio serves MCP over stdin/stdout instead, for hosts that spawn the
 server as a child process (codex, opencode). No port, token, or
@@ -39,7 +41,8 @@ ensure-server; the host owns the lifecycle. --addr/--endpoint are ignored.`,
 			}
 			defer gm.Close()
 			if stdio {
-				return mcpserver.RunStdio(mcpserver.Config{Graphs: gm}, s)
+				project := workspaceProject(cmd.Context(), s, ".")
+				return mcpserver.RunStdio(mcpserver.Config{Graphs: gm, Project: project}, s)
 			}
 			tok, err := state.LoadOrCreateToken()
 			if err != nil {
@@ -49,6 +52,7 @@ ensure-server; the host owns the lifecycle. --addr/--endpoint are ignored.`,
 				Addr:     envOr("DROIDS_MEM_MCP_ADDR", addr),
 				Endpoint: envOr("DROIDS_MEM_MCP_ENDPOINT", endpoint),
 				Token:    tok,
+				Project:  os.Getenv("DROIDS_MEM_PROJECT"),
 				Graphs:   gm,
 				Version:  version,
 			}

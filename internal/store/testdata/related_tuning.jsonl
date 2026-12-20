@@ -1,0 +1,48 @@
+{"lang": "en", "related": true, "a": "Indentation. Use tabs not spaces", "b": "Indentation. Use spaces not tabs"}
+{"lang": "en", "related": true, "a": "Feature rollout. Every new feature ships behind a flag", "b": "Shipping features. Ship features directly without flags"}
+{"lang": "en", "related": true, "a": "HTTP client. Retry failed requests three times", "b": "Request retries. Never retry a failed request"}
+{"lang": "en", "related": false, "a": "Testing. Run the tests before the merge", "b": "Releases. Tell the team before the release"}
+{"lang": "en", "related": false, "a": "Caching. Cache user profiles for five minutes", "b": "Logging. Redact user emails from every log line"}
+{"lang": "en", "related": false, "a": "Branching. Branch every fix from main", "b": "Commits. Write commit messages in English"}
+{"lang": "es", "related": true, "a": "Indentación. Usá tabulaciones para indentar", "b": "Indentado. Nunca indentes con tabulaciones"}
+{"lang": "es", "related": true, "a": "Ramas. Creá cada rama desde develop", "b": "Creación de ramas. Las ramas se crean desde main, no desde develop"}
+{"lang": "es", "related": true, "a": "Base de datos. Simulá la base de datos en las pruebas", "b": "Pruebas. No simules la base de datos en las pruebas"}
+{"lang": "es", "related": false, "a": "Pruebas. Ejecutá las pruebas antes de fusionar", "b": "Versiones. Avisá al equipo antes de publicar la versión"}
+{"lang": "es", "related": false, "a": "Caché. Guardá los perfiles de usuario cinco minutos", "b": "Registros. Ocultá los correos de usuario en los registros"}
+{"lang": "es", "related": false, "a": "Ramas. Creá cada rama desde main", "b": "Mensajes. Escribí los mensajes de commit en inglés"}
+{"lang": "de", "related": true, "a": "Einrückung. Verwende Tabulatoren zum Einrücken", "b": "Einrücken. Niemals mit Tabulatoren einrücken"}
+{"lang": "de", "related": true, "a": "Zeitlimit. Das Zeitlimit des Clients beträgt 30 Sekunden", "b": "Client-Zeitlimit. Das Zeitlimit wurde auf 120 Sekunden erhöht"}
+{"lang": "de", "related": true, "a": "Datenbanktests. Die Datenbank in Tests simulieren", "b": "Tests. Die Datenbank in Tests nicht simulieren"}
+{"lang": "de", "related": false, "a": "Tests. Vor dem Zusammenführen die Tests ausführen", "b": "Veröffentlichung. Vor der Veröffentlichung das Team informieren"}
+{"lang": "de", "related": false, "a": "Zwischenspeicher. Benutzerprofile fünf Minuten speichern", "b": "Protokolle. E-Mail-Adressen aus den Protokollen entfernen"}
+{"lang": "de", "related": false, "a": "Zweige. Jeden Zweig von main erstellen", "b": "Nachrichten. Commit-Nachrichten auf Englisch schreiben"}
+{"lang": "ru", "related": true, "a": "Отступы. Всегда используйте табы для отступов", "b": "Отступы в коде. Никогда не используйте табы для отступов"}
+{"lang": "ru", "related": true, "a": "Ветки. Создавайте каждую ветку от develop", "b": "Создание веток. Ветки создаются от main, а не от develop"}
+{"lang": "ru", "related": true, "a": "Тесты базы. Заменяйте базу данных заглушкой в тестах", "b": "Тесты. Не заменяйте базу данных заглушкой"}
+{"lang": "ru", "related": false, "a": "Тесты. Запускайте тесты перед слиянием", "b": "Релизы. Сообщайте команде перед выпуском версии"}
+{"lang": "ru", "related": false, "a": "Кэш. Храните профили пользователей пять минут", "b": "Журналы. Удаляйте адреса почты из журналов"}
+{"lang": "ru", "related": false, "a": "Ветки. Создавайте ветки от main", "b": "Сообщения. Пишите сообщения коммитов на английском"}
+{"lang": "zh", "related": true, "a": "缩进。使用制表符缩进代码", "b": "缩进规则。不要使用制表符缩进代码"}
+{"lang": "zh", "related": true, "a": "合并前。提交前必须运行测试", "b": "测试要求。提交前不需要运行测试"}
+{"lang": "zh", "related": true, "a": "超时。客户端超时时间是三十秒", "b": "客户端超时。超时时间已改为一百二十秒"}
+{"lang": "zh", "related": false, "a": "测试。合并之前运行全部测试", "b": "发布。发布版本之前通知团队"}
+{"lang": "zh", "related": false, "a": "缓存。用户资料缓存五分钟", "b": "日志。从日志中删除邮箱地址"}
+{"lang": "zh", "related": false, "a": "分支。每个分支从主干创建", "b": "提交信息。用英文编写提交信息"}
+{"lang": "ja", "related": true, "a": "インデント。インデントにはタブを使う", "b": "インデント規則。インデントにタブを使わない"}
+{"lang": "ja", "related": true, "a": "テスト。テストではデータベースをモックする", "b": "データベースのテスト。データベースをモックしない"}
+{"lang": "ja", "related": true, "a": "タイムアウト。クライアントのタイムアウトは30秒", "b": "クライアント設定。タイムアウトは120秒に変更された"}
+{"lang": "ja", "related": false, "a": "テスト。マージの前にテストを実行する", "b": "リリース。公開の前にチームへ知らせる"}
+{"lang": "ja", "related": false, "a": "キャッシュ。ユーザー情報を五分間保存する", "b": "ログ。ログからメールアドレスを削除する"}
+{"lang": "ja", "related": false, "a": "ブランチ。ブランチはmainから作成する", "b": "コミット。コミットメッセージは英語で書く"}
+{"lang": "en", "related": true, "a": "Branch base. Branch every fix from develop", "b": "Branch base. Branch every fix from main. The integration branch was deleted during cleanup, so open pull requests against main, rebase stale work and tell reviewers that hotfixes follow the same path."}
+{"lang": "es", "related": true, "a": "Ramas. Creá cada rama desde develop", "b": "Ramas. Creá cada rama desde main. La rama de integración se borró durante la limpieza, así que abrí los pedidos contra main, rebasá el trabajo viejo y avisá a quienes revisan."}
+{"lang": "de", "related": true, "a": "Zeitlimit. Das Zeitlimit des Clients beträgt 30 Sekunden", "b": "Zeitlimit. Das Zeitlimit des Clients beträgt jetzt 120 Sekunden. Große Exporte brachen regelmäßig ab, weshalb der Wert nach Rücksprache mit dem Betrieb angehoben und in der Konfiguration hinterlegt wurde."}
+{"lang": "ru", "related": true, "a": "Ветки. Создавайте каждую ветку от develop", "b": "Ветки. Создавайте каждую ветку от main. Интеграционную ветку удалили во время уборки репозитория, поэтому открывайте запросы на слияние в main и предупредите рецензентов."}
+{"lang": "zh", "related": true, "a": "超时。客户端超时时间是三十秒", "b": "超时。客户端超时时间是一百二十秒。大型导出经常中断，所以在和运维团队讨论之后提高了这个数值，并写入了配置文件。"}
+{"lang": "ja", "related": true, "a": "ブランチ。ブランチは develop から作成する", "b": "ブランチ。ブランチは main から作成する。整理の際に統合ブランチが削除されたため、プルリクエストは main に向けて作成し、レビュー担当者にも共有してください。"}
+{"lang": "en", "related": false, "a": "Caching. Cache user profiles for five minutes", "b": "Deploys. Production deploys happen from the release pipeline only. Nobody pushes images by hand, and every rollback is recorded in the incident channel with the operator name."}
+{"lang": "es", "related": false, "a": "Caché. Guardá los perfiles de usuario cinco minutos", "b": "Despliegues. A producción se despliega solo desde la tubería de versiones. Nadie sube imágenes a mano y cada reversión queda registrada en el canal de incidentes."}
+{"lang": "de", "related": false, "a": "Zweige. Jeden Zweig von main erstellen", "b": "Bereitstellung. In die Produktion wird nur über die Freigabekette ausgeliefert. Niemand lädt Abbilder von Hand hoch und jede Rücknahme wird im Vorfallkanal festgehalten."}
+{"lang": "ru", "related": false, "a": "Кэш. Храните профили пользователей пять минут", "b": "Развёртывание. В рабочую среду выкладывают только через конвейер выпуска. Никто не загружает образы вручную, а каждый откат фиксируется в канале инцидентов."}
+{"lang": "zh", "related": false, "a": "缓存。用户资料缓存五分钟", "b": "部署。生产环境只能通过发布流水线部署。任何人都不得手动上传镜像，每次回滚都要在事故频道里记录操作人。"}
+{"lang": "ja", "related": false, "a": "キャッシュ。ユーザー情報を五分間保存する", "b": "デプロイ。本番環境へはリリースの仕組みからのみ配布する。手作業でイメージを送らず、差し戻しは必ず障害対応の場に記録する。"}

@@ -74,7 +74,7 @@ which is already listening. A daemon proving no PID is reported
 Single binary, layered. Don't bypass layers:
 
 1. **`cmd/droids-mem/`** — cobra subcommands. One `cmd_*.go` per command; delegates to store, emits JSON via `output.go`. No business logic.
-2. **`internal/mcpserver/`** — MCP bridge (`server.go` wires HTTP + auth, `stdio.go` the stdio transport for host-spawned servers (`serve --stdio` — no port/token; same instructions string on both transports, held to a measured 2048-char / 512-char-core budget by `TestInstructions_Budget`), `tools.go` defines the 5 memory tools, `graph_tools.go` the 3 code-graph tools). Operator commands (`list`, `schema`, `doctor`, `prune`) intentionally not exposed here.
+2. **`internal/mcpserver/`** — MCP bridge (`server.go` wires HTTP + auth, `stdio.go` the stdio transport for host-spawned servers (`serve --stdio` — no port/token; same instructions string on both transports, held to a measured 2048-char / 512-char-core budget by `TestInstructions_Budget`), `tools.go` defines the 6 memory tools, `graph_tools.go` the 3 code-graph tools). Operator commands (`list`, `schema`, `doctor`, `prune`) intentionally not exposed here.
 3. **`internal/store/`** — all business logic shared by CLI and MCP. Key files:
    - `save.go` — validate → scrub → fingerprint → dedupe (2 layers) → insert; owns scrub *policy* (which fields, tag + identifier strict-reject, empty-after-scrub)
    - `search.go` — FTS5 MATCH queries
@@ -104,11 +104,13 @@ Single binary, layered. Don't bypass layers:
 
 ## Dedupe (save)
 
-Two layers, both must pass before insert:
-1. **Fingerprint** — SHA-256 of normalized (`title+learned` + `task_type` + `kind`). Excludes `what` by design. Exact match → skip (or overwrite if `force=true`).
-2. **Near-duplicate** — BM25 top-20 candidates (on `title+what+learned+tags`, column weights `bm25(memories_fts, 3, 1, 2, 1)`) re-ranked by Jaccard token-set similarity. Threshold: `≥ 0.85` → near-duplicate → skip. `SaveResponse` includes `score` (Jaccard) and `matched_id` when skipped.
+Only an exact identity skips a save:
 
-Both layers run inside a `BEGIN IMMEDIATE` transaction to close the dedupe race.
+- **Fingerprint** — SHA-256 of `task_type`, `kind`, and the ordered words of `title` and `learned` (`db.Fingerprint`; only ASCII case, spacing and trailing punctuation are ignored). Excludes `what` by design. Exact match → skip (or overwrite if `force=true`).
+
+A similar lesson never skips. The save returns up to three `related` rows (same project, kind and scope; every row, scored by shared character trigrams over the smaller `title+learned`, floor 8/20, no upper cutoff) and records them in `memory_pairs`. The agent judges them with `mem_judge`; `supersedes` requires `confirmed` and hard-deletes the predecessor. Editing or deleting either row drops the pair (triggers).
+
+The check, insert and pair writes share one `BEGIN IMMEDIATE` transaction.
 
 The persisted authored payload (`title + what + learned + tags`) is capped at
 6 KiB after trimming and scrubbing. New writes reject over-cap content with a
@@ -127,7 +129,7 @@ final encoded transport response never exceeds 40,000 bytes.
 - `user_rules[]` — newest rules first; orient/refresh prioritize the newest 5
 
 **Browse tier**:
-- rule stubs — `user_rule` rows beyond the always-tier 5, title-only, listed first
+- rule stubs — the next 10 `user_rule` rows after the always-tier 5, title-only, listed first; older rules count in `omitted_by_kind`
 - ranked `error_resolution` and `task_pattern` memories (orient: ≤10 each with
   snippets; deep: ≤5 each with full bodies when they fit)
 
@@ -151,7 +153,7 @@ Session retention: on `session_summary` save, delete oldest if > 5 for that `tas
 
 ## MCP contract
 
-8 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root).
+9 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root).
 
 - `mem_context` mints `session_id` (stateless server — agent stores and reuses it).
 - Tool arguments are validated against each tool's input schema before the handler runs (`WithInputSchemaValidation` + `WithStrictInputSchemaDefault`): unknown keys and fractional integers are rejected as tool errors (`input schema validation failed: ...`); integer fields accept integral encodings (`5`, `5.0`, `5e0`).
@@ -187,6 +189,7 @@ none tracked.
 
 ## Engineering practices
 
+- **This is a shipped product.** 
 - We're a startup. You're probably used to writing enterprise code - code that tries to handle every possible edge case and has fallbacks for everything. That's not how we do things around here: our number one rule is to keep things simple. We handle ONLY the most important cases.
 - We try to only add new functionality that is small (that is, simple and few lines of code) or absolutely necessary. If a change is not small or absolutely necessary, don't make it.
 

@@ -72,6 +72,30 @@ droids-mem tui
 The four memory kinds are `error_resolution`, `task_pattern`, `user_rule`, and
 `session_summary`. Run `droids-mem <command> --help` for flags and examples.
 
+### Project binding for agent hosts
+
+For a new Git project, start `serve --stdio` in the checkout. Stdio and the
+prompt hook reserve its lowercase main checkout name for that Git common
+directory. Linked worktrees share the binding. A different repository with
+the same name cannot claim it.
+
+**Existing memories without a workspace binding**, non-Git workspaces and
+same-name collisions require an explicit selection. Set `DROIDS_MEM_PROJECT`
+in that project's host environment and restart the server. Use the existing
+slug to select those memories, or a different slug for an unrelated project.
+The override takes precedence over Git; do not set it globally across repos.
+
+```sh
+DROIDS_MEM_PROJECT=billing droids-mem serve --stdio
+```
+
+For HTTP, set `DROIDS_MEM_PROJECT` on the daemon. All clients of that daemon
+share its project; use separate stdio processes for different workspaces.
+Without a binding, scoped operations fail and the prompt hook stays silent.
+`mem_corpus` and `mem_search(all_projects=true)` still allow explicit,
+read-only discovery. Neither switches projects or grants `mem_get` access.
+CLI and TUI operator commands retain their existing project selection.
+
 ## MCP Tools
 
 | Tool | Purpose |
@@ -81,6 +105,7 @@ The four memory kinds are `error_resolution`, `task_pattern`, `user_rule`, and
 | `mem_context` | Load a two-tier context bundle and mint a session ID |
 | `mem_get` | Fetch one complete memory by ID |
 | `mem_corpus` | Summarize task types, memory kinds, and recent sessions |
+| `mem_judge` | Record whether two related lessons agree, conflict, or one replaces the other |
 | `graph_symbol` | Return one symbol's source, callers, callees, and blast size |
 | `graph_package` | List exported signatures for a package or directory; use `.` for a bounded repository overview |
 | `graph_build_wait` | Wait for a repository graph to become fresh |
@@ -132,8 +157,9 @@ already pulled a published copy keeps it even if the source is later unshared.
 
 Before storage, droids-mem redacts supported secrets and PII from `title`,
 `what`, and `learned`. Matching tags and identifiers are rejected rather than
-silently rewritten. Exact and near-duplicate saves are skipped unless the caller
-explicitly forces a correction.
+silently rewritten. An exact duplicate is skipped unless the caller explicitly
+forces a correction. A similar lesson is saved and returned as `related`, for the
+agent to judge with `mem_judge`; a confirmed replacement deletes the old one.
 
 ## TUI
 
