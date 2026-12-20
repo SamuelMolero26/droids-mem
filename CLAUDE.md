@@ -189,10 +189,7 @@ none tracked.
 
 ## Engineering practices
 
-- **This is a shipped product.** A threshold or text-processing rule is never
-  justified by one database or by English alone. Set it on a labelled,
-  multi-language fixture, keep a held-back half, and test each language
-  separately (see `related_quality_test.go`).
+- **This is a shipped product.** 
 - We're a startup. You're probably used to writing enterprise code - code that tries to handle every possible edge case and has fallbacks for everything. That's not how we do things around here: our number one rule is to keep things simple. We handle ONLY the most important cases.
 - We try to only add new functionality that is small (that is, simple and few lines of code) or absolutely necessary. If a change is not small or absolutely necessary, don't make it.
 
