@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strings"
 	"unicode"
@@ -18,6 +19,9 @@ type RecallTermMatch struct {
 // Search. Term frequencies count the project's documents, even outside the
 // candidate window. Title highlighting is needed only for candidates.
 func (s *Store) RecallEvidence(ctx context.Context, taskType string, terms, candidateIDs []string) (int, map[string][]RecallTermMatch, error) {
+	if err := s.checkProject(taskType); err != nil {
+		return 0, nil, err
+	}
 	phrases := make([]string, len(terms))
 	for i, term := range terms {
 		phrases[i] = `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
@@ -62,10 +66,13 @@ func (s *Store) RecallEvidence(ctx context.Context, taskType string, terms, cand
 // RecallIssues serves a request with an explicit issue reference. Raw exact
 // checking runs before the result limit so bare numbers can't crowd it out.
 func (s *Store) RecallIssues(ctx context.Context, taskType string, issues []string, seen map[string]bool, limit int) ([]SearchResult, error) {
+	if err := s.checkProject(taskType); err != nil {
+		return nil, err
+	}
 	refs, _ := json.Marshal(issues)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, kind, title, what, learned, tags
-		FROM memories
+		SELECT id, kind, title, what, learned, tags, `+conflictsColumn+`
+		FROM memories m
 		WHERE task_type = ? AND EXISTS (
 		    SELECT 1 FROM json_each(?) AS ref
 		    WHERE instr(title, ref.value) > 0 OR instr(what, ref.value) > 0 OR
@@ -80,13 +87,15 @@ func (s *Store) RecallIssues(ctx context.Context, taskType string, issues []stri
 	for len(titles) < limit && rows.Next() {
 		var result SearchResult
 		var what, tags string
-		if err := rows.Scan(&result.ID, &result.Kind, &result.Title, &what, &result.Learned, &tags); err != nil {
+		var conflicts sql.NullString
+		if err := rows.Scan(&result.ID, &result.Kind, &result.Title, &what, &result.Learned, &tags, &conflicts); err != nil {
 			return nil, err
 		}
 		if seen[result.ID] {
 			continue
 		}
 		result.TaskType = taskType
+		result.ConflictsWith = conflictIDs(conflicts)
 		if hasIssueReference(result.Title, issues) {
 			titles = append(titles, result)
 		} else if len(bodies) < limit && (hasIssueReference(what, issues) ||

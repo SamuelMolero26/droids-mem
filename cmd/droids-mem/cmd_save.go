@@ -122,6 +122,7 @@ func previewSave(cmd *cobra.Command, s *store.Store, req store.SaveRequest) erro
 		"would":      resp.Status,
 		"matched_id": resp.MatchedID,
 		"reason":     resp.Reason,
+		"related":    resp.Related,
 	})
 	exitWith(ExitDryRun)
 	return nil

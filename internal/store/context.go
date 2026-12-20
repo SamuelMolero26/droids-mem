@@ -26,7 +26,9 @@ const (
 	MaxContextResponseBytes = 40_000
 	MaxContextPayloadBytes  = 38_000
 	contextSelectionBytes   = 37_500
-	contextRuleCandidateCap = 512
+	// contextRuleStubs bounds the title-only rules listed after the newest
+	// bodies; the rest are counted as omitted.
+	contextRuleStubs = 10
 )
 
 // ContextMode selects retrieval depth for a Context bundle (ADR-0012).
@@ -50,14 +52,16 @@ type ContextMemory struct {
 	ID             string `json:"id"`
 	Kind           string `json:"kind"`
 	Title          string `json:"title"`
-	Tier           string `json:"tier"` // "always" | "browse"
+	Tier           string `json:"tier,omitempty"` // "always" | "browse"
 	Learned        string `json:"learned,omitempty"`
 	What           string `json:"what,omitempty"`
 	Snippet        string `json:"snippet,omitempty"`
-	CreatedAt      int64  `json:"created_at"`
+	CreatedAt      int64  `json:"created_at,omitempty"`
 	AuthoredAt     int64  `json:"authored_at"`
-	ExpandCount    int    `json:"expand_count"`
+	ExpandCount    int    `json:"expand_count,omitempty"`
 	LastExpandedAt int64  `json:"last_expanded_at,omitempty"`
+	// ConflictsWith names lessons judged to contradict this one.
+	ConflictsWith []string `json:"conflicts_with,omitempty"`
 }
 
 type ContextResponse struct {
@@ -71,10 +75,11 @@ type ContextResponse struct {
 	// StubbedCount counts returned memories without a complete body. Omitted
 	// counts memories the selected mode would otherwise return but the encoded
 	// response budget could not carry.
-	StubbedCount  int            `json:"stubbed_count,omitempty"`
-	OmittedCount  int            `json:"omitted_count,omitempty"`
-	OmittedByKind map[string]int `json:"omitted_by_kind,omitempty"`
-	Reason        string         `json:"reason,omitempty"`
+	PendingReviews []PendingReview `json:"pending_reviews,omitempty"` // judge with mem_judge
+	StubbedCount   int             `json:"stubbed_count,omitempty"`
+	OmittedCount   int             `json:"omitted_count,omitempty"`
+	OmittedByKind  map[string]int  `json:"omitted_by_kind,omitempty"`
+	Reason         string          `json:"reason,omitempty"`
 	// Help carries contextual-disclosure hints (AXI §9) pointing at the
 	// full-detail escape hatch for stub IDs. Never set by Store.Context
 	// itself — the CLI/MCP boundary sets it when stubs or omissions need a
@@ -84,6 +89,9 @@ type ContextResponse struct {
 
 func (s *Store) Context(ctx context.Context, req ContextRequest) (*ContextResponse, error) {
 	taskType := strings.ToLower(strings.TrimSpace(req.TaskType))
+	if err := s.checkProject(taskType); err != nil {
+		return nil, err
+	}
 	if taskType == "" {
 		return nil, &ValidationError{Field: "task_type", Message: "required", Retryable: true}
 	}

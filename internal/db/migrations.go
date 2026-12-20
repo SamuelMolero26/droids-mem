@@ -7,7 +7,7 @@ import (
 
 // CurrentSchemaVersion is the user_version that a fully-initialized
 // database reports. Bump when adding a new entry to the migrations ladder.
-const CurrentSchemaVersion = 10
+const CurrentSchemaVersion = 13
 
 // migration is one rung in the PRAGMA user_version ladder. Each rung runs
 // inside its own transaction; partial failure rolls back atomically.
@@ -18,6 +18,7 @@ type migration struct {
 	from int
 	to   int
 	sql  string
+	fn   func(*sql.Tx) error // data rewrite SQL cannot express; optional
 }
 
 // migrations is the ordered ladder applied by Migrate. v0 = pre-v1.0 schema
@@ -44,6 +45,9 @@ var migrations = []migration{
 	{from: 7, to: 8, sql: migrationV7ToV8},
 	{from: 8, to: 9, sql: migrationV8ToV9},
 	{from: 9, to: 10, sql: migrationV9ToV10},
+	{from: 10, to: 11, sql: migrationV10ToV11},
+	{from: 11, to: 12, fn: rekeyFingerprints},
+	{from: 12, to: 13, sql: migrationV12ToV13},
 }
 
 // migrationV0ToV1 widens the row shape and adds the meta table.
@@ -292,6 +296,11 @@ func applyMigration(db *sql.DB, m migration) error {
 	if _, err := tx.Exec(m.sql); err != nil {
 		return fmt.Errorf("exec migration sql: %w", err)
 	}
+	if m.fn != nil {
+		if err := m.fn(tx); err != nil {
+			return err
+		}
+	}
 	// PRAGMA user_version cannot be parameterized; m.to is an int constant
 	// we control, so direct interpolation is safe.
 	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.to)); err != nil {
@@ -381,3 +390,62 @@ ALTER TABLE archived_memories DROP COLUMN pinned;
 ALTER TABLE memories DROP COLUMN review_after;
 ALTER TABLE archived_memories DROP COLUMN review_after;
 `
+
+// Normalization can erase punctuation and mix project names with content.
+// Retain all existing fingerprints, but never infer ownership from them.
+const migrationV10ToV11 = `
+DROP INDEX idx_memories_fingerprint;
+CREATE UNIQUE INDEX idx_memories_fingerprint ON memories(fingerprint, task_type, kind);
+`
+
+// migrationV12ToV13 adds the pairs an agent judges.
+const migrationV12ToV13 = `
+-- Pairs a save surfaced for the agent to judge. An edit or delete of either
+-- side drops the pair, so no verdict outlives the text it judged.
+CREATE TABLE IF NOT EXISTS memory_pairs (
+    new_id     TEXT    NOT NULL,
+    old_id     TEXT    NOT NULL,
+    verdict    TEXT    NOT NULL DEFAULT 'pending'
+        CHECK(verdict IN ('pending','compatible','conflicts','stale')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (new_id, old_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_pairs_old ON memory_pairs(old_id);
+CREATE TRIGGER IF NOT EXISTS memory_pairs_ad
+AFTER DELETE ON memories BEGIN
+    DELETE FROM memory_pairs WHERE new_id = OLD.id OR old_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS memory_pairs_au
+AFTER UPDATE OF title, what, learned ON memories
+WHEN OLD.title IS NOT NEW.title OR OLD.what IS NOT NEW.what OR OLD.learned IS NOT NEW.learned BEGIN
+    UPDATE memory_pairs SET verdict = 'stale' WHERE new_id = OLD.id OR old_id = OLD.id;
+END;
+`
+
+// rekeyFingerprints replaces word-sorted fingerprints with ordered ones. Rows
+// that now share an identity are all kept: the first takes the new key and
+// OR IGNORE leaves the rest on their old one.
+func rekeyFingerprints(tx *sql.Tx) error {
+	rows, err := tx.Query(`SELECT id, task_type, kind, title, learned FROM memories ORDER BY created_at, id`)
+	if err != nil {
+		return fmt.Errorf("read memories: %w", err)
+	}
+	defer rows.Close()
+	var keys [][2]string
+	for rows.Next() {
+		var id, taskType, kind, title, learned string
+		if err := rows.Scan(&id, &taskType, &kind, &title, &learned); err != nil {
+			return fmt.Errorf("scan memory: %w", err)
+		}
+		keys = append(keys, [2]string{Fingerprint(taskType, kind, title, learned), id})
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read memories: %w", err)
+	}
+	for _, k := range keys {
+		if _, err := tx.Exec(`UPDATE OR IGNORE memories SET fingerprint = ? WHERE id = ?`, k[0], k[1]); err != nil {
+			return fmt.Errorf("rekey %s: %w", k[1], err)
+		}
+	}
+	return nil
+}

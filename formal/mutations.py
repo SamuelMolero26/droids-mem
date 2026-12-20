@@ -1,4 +1,4 @@
-"""Run the recall guards against one deliberate defect at a time, outside the checkout."""
+"""Run the formal guards against one deliberate defect at a time, outside the checkout."""
 
 import os
 from pathlib import Path
@@ -47,6 +47,38 @@ def check(root):
     os.environ.pop("DROIDS_MEM_E2E_BIN", None)
     # Don't count a broken baseline or an unrelated build failure as a detected mutation.
     subprocess.run(VERIFY, cwd=root, check=True)
+
+    isolation = "formal/lean/ProjectIsolation.lean"
+    reject(root, isolation, "if access = .bound p ∧", "if access ≠ .missing ∧",
+           "fixture 10 localEdit).isNone = true")
+    reject(root, isolation, "(db c.key).all (fun row => row.owner == p) && ",
+           "", "mixedOwners).isNone = true")
+    reject(root, isolation, " && endpointsLocal next p c)",
+           ")", "foreignPair).isNone = true")
+    reject(root, "internal/store/save.go", "if !local {", "if false && !local {",
+           "Lean isolation", "TestProject_LeanIsolation")
+
+    identity = "formal/lean/MemoryIdentity.lean"
+    reject(root, identity, "decide (a = b)",
+           "decide ({ a with learned := a.learned.mergeSort } = "
+           "{ b with learned := b.learned.mergeSort })",
+           "!duplicate tabs spaces")
+    reject(root, identity, "decide (a = b)",
+           "decide ({ a with title := [], learned := a.title ++ a.learned } = "
+           "{ b with title := [], learned := b.title ++ b.learned })",
+           "!duplicate tabs shifted")
+
+    reject(root, "internal/db/identity.go", "words = append(words, string(b))",
+           "words = append(words, strings.ToLower(strings.Trim(string(b), `\"`)))",
+           "Lean = false")
+
+    reject(root, "formal/lean/Candidates.lean", ".take 3", ".take 2", "ids [c 4 1 2")
+    reject(root, "internal/store/judge.go", "relatedFloorNum = 7", "relatedFloorNum = 8",
+           ", Lean = ")
+    reject(root, "formal/lean/Judgment.lean", "if confirmed then .retire else .reject",
+           "if confirmed || true then .retire else .reject", "Judgment.lean")
+    reject(root, "internal/store/judge.go", 'return "retired", confirmed', 'return "retired", true',
+           "Go = retired, Lean = rejected")
 
     hook = "cmd/droids-mem/session_recall.go"
     reject(root, hook, "projectSize/5 {", "projectSize/4 {",

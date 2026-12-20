@@ -34,7 +34,8 @@ type SharedMemory struct {
 // ExportShared streams every scope='shared' memory to w as JSONL, one compact
 // object per line. Rows are already scrubbed in-db (scrub runs on save), so
 // export moves no secrets. Personal rows never appear — the point of the scope
-// column. ORDER BY fingerprint makes the output byte-identical for the same
+// column. Ordering by fingerprint with project and kind as tie-breakers
+// makes the output byte-identical for the same
 // logical corpus on ANY machine: fingerprint is content-derived, not clock- or
 // insert-order-derived, so two teammates re-exporting the same imported pool
 // produce the same bytes and the git-tracked file diffs cleanly (created_at,
@@ -44,7 +45,7 @@ func (s *Store) ExportShared(ctx context.Context, w io.Writer) error {
 		SELECT kind, task_type, title, what, learned, tags, authored_at
 		FROM memories
 		WHERE scope = 'shared'
-		ORDER BY fingerprint`)
+		ORDER BY fingerprint, task_type, kind`)
 	if err != nil {
 		return fmt.Errorf("export query: %w", err)
 	}

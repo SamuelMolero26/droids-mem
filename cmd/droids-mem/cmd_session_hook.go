@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -128,15 +129,17 @@ func newSessionHookCmd(a *app) *cobra.Command {
 			case "subagentstart":
 				emitGraphContext(cmd.OutOrStdout(), "SubagentStart")
 			case "userpromptsubmit":
-				if in.SessionID == "" || strings.TrimSpace(in.Prompt) == "" {
+				if in.SessionID == "" || strings.TrimSpace(in.Prompt) == "" || !filepath.IsAbs(in.CWD) {
 					return nil
 				}
-				project := hookProject(cmd.Context(), in.CWD)
-				if project == "" {
-					return nil
+				s, err := a.store()
+				if err != nil {
+					return nil //nolint:nilerr // Prompt recall must never block a host when storage is unavailable.
 				}
-				if s, err := a.store(); err == nil {
-					writeHookRelevance(cmd.OutOrStdout(), hookRecall(cmd.Context(), s, in.SessionID, project, in.Prompt))
+				project := workspaceProject(cmd.Context(), s, in.CWD)
+				if project != "" {
+					rows := hookRecall(cmd.Context(), s.ForProject(project), in.SessionID, project, in.Prompt)
+					writeHookRelevance(cmd.OutOrStdout(), rows)
 				}
 			}
 			return nil
@@ -144,9 +147,12 @@ func newSessionHookCmd(a *app) *cobra.Command {
 	}
 }
 
-// hookProject returns the task_type used for memories saved under the repo's
-// name. Linked worktrees share the main checkout's common .git directory.
-func hookProject(ctx context.Context, cwd string) string {
+// Both stdio and prompt hooks use the host workspace, not a tool argument.
+// Linked worktrees share the main checkout's common .git directory.
+func workspaceProject(ctx context.Context, s *store.Store, cwd string) string {
+	if project := os.Getenv("DROIDS_MEM_PROJECT"); project != "" {
+		return strings.ToLower(strings.TrimSpace(project))
+	}
 	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
 	cmd.Dir = cwd
 	out, err := cmd.Output()
@@ -157,10 +163,18 @@ func hookProject(ctx context.Context, cwd string) string {
 	if !ok || !filepath.IsAbs(root) || !filepath.IsAbs(common) {
 		return ""
 	}
+	common, err = filepath.EvalSymlinks(common)
+	if err != nil {
+		return ""
+	}
 	if filepath.Base(common) == ".git" {
 		root = filepath.Dir(common)
 	}
-	return filepath.Base(root)
+	project, err := s.ResolveWorkspace(ctx, filepath.Base(root), common)
+	if err != nil {
+		return ""
+	}
+	return project
 }
 
 func writeHookRelevance(w io.Writer, results []store.SearchResult) {
@@ -170,9 +184,16 @@ func writeHookRelevance(w io.Writer, results []store.SearchResult) {
 	var b strings.Builder
 	b.WriteString("Possibly relevant project memories. Open with mem_get if helpful.\n")
 	for _, r := range results {
-		fmt.Fprintf(&b, "- %s [%s] %s\n", r.ID, r.Kind, r.Title)
+		fmt.Fprintf(&b, "- %s [%s] %s%s\n", r.ID, r.Kind, r.Title, conflictNote(r))
 	}
 	_, _ = io.WriteString(w, b.String())
+}
+
+func conflictNote(r store.SearchResult) string {
+	if len(r.ConflictsWith) == 0 {
+		return ""
+	}
+	return " (conflicts with " + strings.Join(r.ConflictsWith, ", ") + ")"
 }
 
 func emitGraphContext(w io.Writer, event string) {

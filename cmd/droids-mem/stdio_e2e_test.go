@@ -23,7 +23,13 @@ func TestE2E_ServeStdio(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binaryPath, "serve", "--stdio")
+	repoDir := filepath.Join(workDir, "billing")
+	if out, err := exec.CommandContext(ctx, "git", "init", "-q", repoDir).CombinedOutput(); err != nil {
+		t.Fatalf("init repo: %v: %s", err, out)
+	}
+	cmd.Dir = repoDir
 	cmd.Env = append(os.Environ(),
+		"DROIDS_MEM_PROJECT=",
 		"DROIDS_MEM_DB="+filepath.Join(workDir, "mem.db"),
 		"DROIDS_MEM_HOME="+workDir,
 	)
@@ -89,6 +95,15 @@ func TestE2E_ServeStdio(t *testing.T) {
 	for _, want := range []string{"mem_save", "mem_search", "mem_context", "mem_get", "graph_symbol", "graph_package"} {
 		if !names[want] {
 			t.Errorf("tools/list missing %s (got %v)", want, names)
+		}
+	}
+
+	for i, project := range []string{"billing", "inventory"} {
+		send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"mem_context","arguments":{"task_type":%q}}}`, 100+i, project))
+		msg := recv()
+		res, ok := msg["result"].(map[string]any)
+		if !ok || (res["isError"] == true) != (project != "billing") {
+			t.Fatalf("stdio project %s: %v", project, msg)
 		}
 	}
 

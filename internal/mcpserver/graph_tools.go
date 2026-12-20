@@ -38,27 +38,25 @@ type graphSymbolArgs struct {
 
 func graphSymbolToolDef() mcp.Tool {
 	return mcp.NewTool("graph_symbol",
-		mcp.WithDescription(`Code graph around one symbol in a Go (type-resolved) or Python/TS/JS/Swift (syntactic; see hint) repo; use instead of grep or reading files. Returns its source, callers/callees as one-line stubs (interface dispatch resolved), and transitive_callers, the count of transitive callers (funcs/methods only; for a type/const/var the hint says how to gauge dependents). An interface lists 'implementers' (+ implementers_total), the set a method-signature change must update; a concrete type lists the interfaces it 'satisfies'. Re-query a stub's qname for its body. An unresolved 'symbol' is treated as a task phrase and returns a ranked 'matches' menu of qnames. Rebuilds automatically when the repo changes. A call into a closure is not an edge (a callback is never a caller of the function receiving it); a call inside a closure belongs to the enclosing declaration.
-
-Before editing: direction=up depth=3; transitive_callers > 10 means add a layer or keep backward compat. Before reading: direction=down depth=1, then drill callees.`),
+		mcp.WithDescription("One symbol's source, callers and callees in Go or Python/TS/JS/Swift (heuristic); use instead of grep. A task phrase returns matching qnames. Before editing: direction=up depth=3; if transitive_callers > 10, keep compatibility."),
 		mcp.WithString("repo", mcp.Required(),
-			mcp.Description("Absolute path to the project root.")),
+			mcp.Description("Absolute project root.")),
 		mcp.WithString("symbol", mcp.Required(),
-			mcp.Description("Name ('Save'), receiver-qualified ('Store.Save'), or qname ('internal/store.Store.Save'); or a task phrase ('dedupe race on save') when the name is unknown.")),
+			mcp.Description("'Save', 'Store.Save', a qname, or a task phrase.")),
 		mcp.WithString("direction",
-			mcp.Description("up = callers, down = callees, both (default)."),
+			mcp.Description("up = callers, down = callees."),
 			mcp.Enum("up", "down", "both"),
 		),
 		mcp.WithInteger("depth",
-			mcp.Description("Transitive hops (default 1, max 5)."),
+			mcp.Description("Hops (default 1)."),
 			mcp.DefaultNumber(1), mcp.Min(1), mcp.Max(5),
 		),
 		mcp.WithString("to",
-			mcp.Description("Target symbol: return the shortest call path from 'symbol' to it instead of neighbors.")),
+			mcp.Description("Return the call path to this symbol.")),
 		mcp.WithBoolean("no_source",
-			mcp.Description("Omit the symbol's source body; roughly halves large responses. Pairs with direction=up.")),
+			mcp.Description("Omit the source body.")),
 		mcp.WithBoolean("no_tests",
-			mcp.Description("Drop _test.go callers/callees (callers_in_tests still counts them). For production-only impact; tests are often most of a hub's rows.")),
+			mcp.Description("Drop test callers.")),
 	)
 }
 
@@ -90,11 +88,11 @@ type graphPackageArgs struct {
 
 func graphPackageToolDef() mcp.Tool {
 	return mcp.NewTool("graph_package",
-		mcp.WithDescription(`Public surface of a Go/Python/TS/JS/Swift package or directory: exported signatures and first doc lines, no bodies. "." shows root symbols and a capped list of indexed source areas.`),
+		mcp.WithDescription("Exported signatures of a package or directory. '.' is the repo overview."),
 		mcp.WithString("repo", mcp.Required(),
-			mcp.Description("Absolute path to the project root.")),
+			mcp.Description("Absolute project root.")),
 		mcp.WithString("package", mcp.Required(),
-			mcp.Description("'.' for repo overview, './dir' for an exact repo-relative directory, or a package name (slash, dotted Python, or bare suffix).")),
+			mcp.Description("'.', './dir', or a package name.")),
 	)
 }
 
@@ -124,11 +122,11 @@ type graphBuildWaitArgs struct {
 
 func graphBuildWaitToolDef() mcp.Tool {
 	return mcp.NewTool("graph_build_wait",
-		mcp.WithDescription("Bring the repo's graph up to date, blocking until done or timeout. Attaches to an in-flight rebuild, or starts one if sources changed. Returns final freshness; completed: false means the timeout expired, not a failure. Use after a graph result is marked changed: true."),
+		mcp.WithDescription("Wait for the graph rebuild after a result says changed: true. completed: false means timeout."),
 		mcp.WithString("repo", mcp.Required(),
-			mcp.Description("Absolute path to the project root.")),
+			mcp.Description("Absolute project root.")),
 		mcp.WithInteger("timeout",
-			mcp.Description("Max seconds to wait (default 30, max 60)."),
+			mcp.Description("Seconds (default 30)."),
 			mcp.DefaultNumber(30), mcp.Min(1), mcp.Max(60),
 		),
 	)

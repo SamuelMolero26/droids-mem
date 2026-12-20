@@ -2,9 +2,7 @@ package store
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/samuelmolero26/droids-mem/internal/db"
 	"github.com/samuelmolero26/droids-mem/internal/scrub"
 )
 
@@ -67,11 +66,8 @@ const (
 
 var (
 	// rePunct strips punctuation while keeping word chars, whitespace, and
-	// hyphens intact. Decision #18 in the v1.0 plan: aligns the normalizer
-	// with the FTS5 tokenizer (`unicode61 tokenchars=_-`) so the fingerprint,
-	// BM25 query, and Jaccard token set all index the same atoms for
-	// identifiers like `phone_number` and `field-mapping`. Existing rows had
-	// their fingerprints rewritten by `migrate --rescrub`.
+	// hyphens, matching the FTS5 tokenizer (`unicode61 tokenchars=_-`) so the
+	// BM25 query and Jaccard token set index the same atoms.
 	rePunct      = regexp.MustCompile(`[^\w\s\-]`)
 	reWhitespace = regexp.MustCompile(`\s+`)
 	// reRedactionToken matches the bracketed replacement tokens that Scrub
@@ -85,14 +81,9 @@ var (
 	reTaskType = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 )
 
-// jaccardDupeThreshold: token-set Jaccard similarity above this value
-// classifies a candidate as a near-duplicate. Tuned for short jargon-dense
-// memory text; revisit once corpora exceed ~10k memories.
-const jaccardDupeThreshold = 0.85
-
 // bm25CandidateLimit: number of top-BM25 rows pulled for second-pass
-// Jaccard comparison. Wider than V0 (LIMIT 1) so corpus growth does not
-// hide a true near-duplicate behind term-frequency noise.
+// similarity ranking. Wide enough that corpus growth does not hide a true
+// related lesson behind term-frequency noise.
 const bm25CandidateLimit = 20
 
 type SaveRequest struct {
@@ -144,8 +135,8 @@ type SaveResponse struct {
 	MatchedID      string             `json:"matched_id,omitempty"`      // present when skipped
 	MatchedTitle   string             `json:"matched_title,omitempty"`   // echo norm-setting wording on skip
 	MatchedLearned string             `json:"matched_learned,omitempty"` // echo norm-setting wording on skip
-	Reason         string             `json:"reason,omitempty"`          // duplicate | near_duplicate
-	Score          float64            `json:"score,omitempty"`           // Jaccard similarity for near_duplicate
+	Reason         string             `json:"reason,omitempty"`          // duplicate
+	Related        []Related          `json:"related,omitempty"`         // saved only: judge these with mem_judge
 	Scrub          *scrub.ScrubReport `json:"scrub,omitempty"`           // present only when redactions occurred
 	Superseded     string             `json:"superseded,omitempty"`      // id deleted via supersedes (ADR-0018); absent when target didn't match
 	// TaskTypeHint names an existing task_type that differs from this save's only
@@ -185,13 +176,16 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	if err != nil {
 		return nil, err
 	}
+	if err := s.checkProject(req.TaskType); err != nil {
+		return nil, err
+	}
 
 	sessionID := req.SessionID
 	if sessionID == "" {
 		sessionID = "sess_" + ulid.Make().String()
 	}
 
-	fp := fingerprint(req.TaskType, req.Kind, req.Title, req.Learned)
+	fp := db.Fingerprint(req.TaskType, req.Kind, req.Title, req.Learned)
 	now := time.Now().Unix()
 
 	responseScrub := scrubReportForResponse(scrubReport)
@@ -209,7 +203,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	// BEGIN IMMEDIATE acquires the write lock up front, closing the dedupe
 	// race between fingerprint check + INSERT. busy_timeout (5s) absorbs
 	// concurrent contention from other writers. Dry-run rides the same lock
-	// so its duplicate/near-duplicate prediction is exact, then rolls back.
+	// so its duplicate and related prediction is exact, then rolls back.
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return nil, fmt.Errorf("begin immediate: %w", err)
 	}
@@ -223,15 +217,30 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		}
 	}()
 
-	// Both dedupe layers end the same way: force overwrites the matched row,
-	// otherwise the save is skipped and reports what it matched.
-	hitDupe := func(m *matchedRow, reason string, sim float64) (*SaveResponse, error) {
+	// Validate the whole request under the lock, before a duplicate or force
+	// can return early. Operator saves retain their historical no-op behavior.
+	if s.project != nil && req.Supersedes != "" {
+		var local bool
+		err := conn.QueryRowContext(ctx, `
+			SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND task_type=? AND kind=? AND scope=?)`,
+			req.Supersedes, req.TaskType, req.Kind, req.Scope).Scan(&local)
+		if err != nil {
+			return nil, fmt.Errorf("check replacement target: %w", err)
+		}
+		if !local {
+			return nil, &ValidationError{Field: "supersedes", Code: "invalid_target",
+				Message: "replacement target missing or outside the bound project, kind or scope"}
+		}
+	}
+
+	// An exact duplicate is overwritten by force, otherwise skipped with what
+	// it matched.
+	hitDupe := func(m *matchedRow) (*SaveResponse, error) {
 		if req.Force {
 			resp, err := forceUpdateConn(ctx, conn, m.ID, sessionID, req, fp, now, scrubCountsJSON)
 			if err != nil {
 				return nil, err
 			}
-			resp.Score = sim
 			resp.Scrub = responseScrub
 			if err := endTxn(ctx, conn, req.DryRun); err != nil {
 				return nil, fmt.Errorf("commit force update: %w", err)
@@ -245,32 +254,32 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		committed = true
 		return &SaveResponse{
 			Status:         "skipped",
-			Reason:         reason,
+			Reason:         "duplicate",
 			MatchedID:      m.ID,
 			MatchedTitle:   m.Title,
 			MatchedLearned: m.Learned,
-			Score:          sim,
 			SessionID:      sessionID,
 			Scrub:          responseScrub,
 		}, nil
 	}
 
-	// layer 1: exact fingerprint match
-	existing, err := findByFingerprintConn(ctx, conn, fp)
+	// Only an exact identity is a duplicate; similar lessons are judged.
+	existing, err := findByFingerprintConn(ctx, conn, fp, req.TaskType, req.Kind)
 	if err != nil {
 		return nil, fmt.Errorf("fingerprint check: %w", err)
 	}
 	if existing != nil {
-		return hitDupe(existing, "duplicate", 0)
+		// Skip only on proven equality, never on the stored hash alone.
+		if db.Fingerprint(req.TaskType, req.Kind, existing.Title, existing.Learned) != fp {
+			return nil, fmt.Errorf("fingerprint check: row %s does not match its stored fingerprint", existing.ID)
+		}
+		return hitDupe(existing)
 	}
 
-	// layer 2: near-duplicate via BM25 top-K + Jaccard
-	matched, similarity, err := nearDuplicateConn(ctx, conn, req)
+	// Read before the insert so the new row is not its own candidate.
+	related, err := relatedConn(ctx, conn, req)
 	if err != nil {
-		return nil, fmt.Errorf("near-duplicate check: %w", err)
-	}
-	if matched != nil && similarity >= jaccardDupeThreshold {
-		return hitDupe(matched, "near_duplicate", similarity)
+		return nil, fmt.Errorf("related lessons: %w", err)
 	}
 
 	id := "mem_" + ulid.Make().String()
@@ -293,7 +302,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 			(id, session_id, task_type, kind, title, what, learned, tags, fingerprint,
 			 created_at, updated_at, scope, scrub_pattern_version, scrub_counts, origin, authored_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(fingerprint) DO UPDATE SET
+		ON CONFLICT(fingerprint, task_type, kind) DO UPDATE SET
 			title                 = excluded.title,
 			what                  = excluded.what,
 			learned               = excluded.learned,
@@ -324,9 +333,22 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		if err != nil {
 			return nil, fmt.Errorf("supersede delete: %w", err)
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, fmt.Errorf("supersede count: %w", err)
+		}
+		if n > 0 {
 			supersededID = req.Supersedes
 		}
+	}
+
+	var surfaced []Related
+	for _, r := range related {
+		if _, err := conn.ExecContext(ctx,
+			`INSERT INTO memory_pairs(new_id, old_id, created_at) VALUES (?, ?, ?)`, id, r.ID, now); err != nil {
+			return nil, fmt.Errorf("record related pair: %w", err)
+		}
+		surfaced = append(surfaced, Related{ID: r.ID, Title: r.Title, Snippet: snippet(r.Learned, browseSnippetChars)})
 	}
 
 	// prune inside the txn so the rolling-window cap is atomic with insert.
@@ -353,7 +375,10 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	// returns earlier, and this is orientation, not a gate. Best-effort: the
 	// save is already committed above, so a hint-query failure (e.g. ctx
 	// canceled post-commit) must not turn a durable save into a returned error.
-	hint, _ := nearMissTaskType(ctx, conn, req.TaskType)
+	var hint string
+	if s.project == nil {
+		hint, _ = nearMissTaskType(ctx, conn, req.TaskType)
+	}
 
 	return &SaveResponse{
 		Status:       "saved",
@@ -361,6 +386,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		SessionID:    sessionID,
 		Scrub:        responseScrub,
 		Superseded:   supersededID,
+		Related:      surfaced,
 		TaskTypeHint: hint,
 	}, nil
 }
@@ -526,16 +552,21 @@ func forceUpdateConn(ctx context.Context, conn *sql.Conn, existingID, sessionID 
 	if req.AuthoredAt > 0 {
 		authoredAt = resolveAuthoredAt(req.AuthoredAt, now)
 	}
-	_, err := conn.ExecContext(ctx, `
+	result, err := conn.ExecContext(ctx, `
 		UPDATE memories
 		SET title=?, what=?, learned=?, tags=?, fingerprint=?, updated_at=?,
 		    scope=?, scrub_pattern_version=?, scrub_counts=?,
 		    authored_at=COALESCE(NULLIF(?, 0), authored_at)
-		WHERE id=?
+		WHERE id=? AND task_type=? AND kind=?
 	`, req.Title, req.What, req.Learned, req.Tags, fp, now,
-		req.Scope, scrub.Version, scrubCountsJSON, authoredAt, existingID)
+		req.Scope, scrub.Version, scrubCountsJSON, authoredAt, existingID, req.TaskType, req.Kind)
 	if err != nil {
 		return nil, fmt.Errorf("force update: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return nil, fmt.Errorf("force update count: %w", err)
+	} else if n != 1 {
+		return nil, errors.New("force update: target missing or outside project and kind")
 	}
 	return &SaveResponse{
 		Status:    "updated",
@@ -553,75 +584,17 @@ type matchedRow struct {
 	Learned string
 }
 
-// bm25QueryTermCap caps the OR-arity of the BM25 query string built by
-// nearDuplicateConn. Locked decision #19: at the 8 KB `what` cap a single row
-// can produce 1000+ unique terms which slows search p95 well past the
-// 100 ms target. 100 highest-IDF (= longest) terms preserve the duplicate
-// signal at a fixed query cost.
+// bm25QueryTermCap caps the OR-arity of the BM25 query built from a save.
+// Locked decision #19: at the 8 KB `what` cap a single row can produce 1000+
+// unique terms which slows search p95 well past the 100 ms target. The 100
+// longest terms preserve the signal at a fixed query cost.
 const bm25QueryTermCap = 100
 
-// nearDuplicateConn pulls top-K BM25 candidates and re-ranks via Jaccard
-// similarity over normalized token sets of (title+what+learned+tags). Returns
-// the single best candidate and its similarity, or (nil, 0) when no BM25
-// candidate matched. The caller applies jaccardDupeThreshold — the best
-// similarity is surfaced even on the insert path so near-misses can be logged
-// for threshold tuning (ADR-0026).
-func nearDuplicateConn(ctx context.Context, conn *sql.Conn, req SaveRequest) (*matchedRow, float64, error) {
-	body := req.Title + " " + req.What + " " + req.Learned + " " + req.Tags
-	terms, reqTokens := dedupeTokens(body)
-	if len(terms) == 0 {
-		return nil, 0, nil
-	}
-	query := ftsOrQuery(terms)
-
-	// m.id != ? exempts the supersedes target (ADR-0018): a replacement resembles
-	// what it replaces, so the target is the row most likely to trip the Jaccard
-	// gate and self-defeatingly skip the save. Empty Supersedes never matches a
-	// real mem_ id, so the clause is a no-op on ordinary saves.
-	rows, err := conn.QueryContext(ctx, `
-		SELECT m.id, m.title, m.what, m.learned, m.tags
-		FROM memories_fts fts
-		JOIN memories m ON m.rowid = fts.rowid
-		WHERE memories_fts MATCH ?
-		AND m.task_type = ?
-		AND m.kind = ?
-		AND m.id != ?
-		ORDER BY bm25(memories_fts, 3, 1, 2, 1)
-		LIMIT ?
-	`, query, req.TaskType, req.Kind, req.Supersedes, bm25CandidateLimit)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-
-	var best matchedRow
-	bestSim := 0.0
-	for rows.Next() {
-		var id, title, what, learned, tags string
-		if err := rows.Scan(&id, &title, &what, &learned, &tags); err != nil {
-			return nil, 0, err
-		}
-		candTokens := tokenSet(title + " " + what + " " + learned + " " + tags)
-		sim := jaccard(reqTokens, candTokens)
-		if sim > bestSim {
-			bestSim = sim
-			best = matchedRow{ID: id, Title: title, Learned: learned}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	if best.ID == "" {
-		// No BM25 candidate matched — no near neighbour to report.
-		return nil, 0, nil
-	}
-	return &best, bestSim, nil
-}
-
-func findByFingerprintConn(ctx context.Context, conn *sql.Conn, fp string) (*matchedRow, error) {
+func findByFingerprintConn(ctx context.Context, conn *sql.Conn, fp, taskType, kind string) (*matchedRow, error) {
 	var row matchedRow
 	err := conn.QueryRowContext(ctx,
-		`SELECT id, title, learned FROM memories WHERE fingerprint = ?`, fp,
+		`SELECT id, title, learned FROM memories WHERE fingerprint = ? AND task_type = ? AND kind = ?`,
+		fp, taskType, kind,
 	).Scan(&row.ID, &row.Title, &row.Learned)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -938,23 +911,6 @@ func scrubCountsForStorage(agg *scrub.ScrubReport) (sql.NullString, error) {
 		return sql.NullString{}, err
 	}
 	return sql.NullString{String: string(b), Valid: true}, nil
-}
-
-// fingerprint produces a deterministic hash from normalized fields.
-// Pipeline: lowercase → strip punctuation → collapse whitespace → sort words → SHA256.
-// Excludes `what` by design — see docs/adr/0001-fingerprint-excludes-what.md.
-func fingerprint(taskType, kind, title, learned string) string {
-	normalized := normalizeForFP(taskType + " " + kind + " " + title + " " + learned)
-	h := sha256.Sum256([]byte(normalized))
-	return hex.EncodeToString(h[:])
-}
-
-func normalizeForFP(s string) string {
-	s = strings.ToLower(s)
-	s = rePunct.ReplaceAllString(s, "")
-	words := strings.Fields(s)
-	slices.Sort(words)
-	return strings.Join(words, " ")
 }
 
 // sortTermsByIDF orders terms longest-first (length proxies IDF) so capping

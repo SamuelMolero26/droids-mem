@@ -10,6 +10,10 @@ import tempfile
 # A prefix discovers new tests, but cannot tell us if a required test disappeared.
 REQUIRED = {
     "internal/store": {
+        "TestProject_LeanIsolation",
+        "TestIdentity_LeanConformance",
+        "TestCandidates_LeanConformance",
+        "TestJudge_LeanConformance",
         "TestSearch_LeanPagination",
         "TestSearch_LeanReranking",
         "TestSearch_LeanMetrics",

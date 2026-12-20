@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -193,5 +194,30 @@ func TestContext_RefreshRejectsQuery(t *testing.T) {
 	if ve.Code != "" || ve.Field != "query" || ve.Message != message || !ve.Retryable || ve.Suggestion != suggestion {
 		t.Errorf("code=%q field=%q message=%q retryable=%t suggestion=%q; want empty code, query, %q, true, %q",
 			ve.Code, ve.Field, ve.Message, ve.Retryable, ve.Suggestion, message, suggestion)
+	}
+}
+
+// Rules beyond the newest 5 bodies and 10 titles are counted, not listed, so
+// they cannot push lessons out of the bundle.
+func TestContext_CapsRuleTitlesSoLessonsSurvive(t *testing.T) {
+	s := newTestStore(t)
+	for i := range 40 {
+		req := userRule(fmt.Sprintf("Policy %02d", i), fmt.Sprintf("Owners%02d review module%02d before release%02d", i, i, i))
+		if _, err := s.Save(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := s.Context(t.Context(), store.ContextRequest{TaskType: userRule("", "").TaskType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := len(c.UserRules)
+	for _, m := range c.Browse {
+		if m.Kind == "user_rule" {
+			listed++
+		}
+	}
+	if len(c.UserRules) != 5 || listed != 15 || c.UserRulesTotal != 40 || c.OmittedByKind["user_rule"] != 25 {
+		t.Fatalf("full=%d listed=%d total=%d omitted=%v", len(c.UserRules), listed, c.UserRulesTotal, c.OmittedByKind)
 	}
 }

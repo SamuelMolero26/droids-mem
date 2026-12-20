@@ -230,7 +230,7 @@ func TestInstructions_Budget(t *testing.T) {
 		t.Errorf("instructions are %d chars, over the %d Claude Code cut", len(s), claudeCodeCut)
 	}
 	core := s[:min(len(s), codexCore)]
-	for _, want := range []string{"mem_context", "query", "task_type = the git repo name", "mem_search", "graph_package", "graph_symbol direction=up depth=3", "transitive_callers", "mem_save", "session_summary"} {
+	for _, want := range []string{"mem_context", "query", "task_type = bound project", "mem_search", "graph_package", "graph_symbol direction=up depth=3", "transitive_callers", "mem_save", "session_summary"} {
 		if !strings.Contains(core, want) {
 			t.Errorf("core loop (first %d chars) missing %q", codexCore, want)
 		}

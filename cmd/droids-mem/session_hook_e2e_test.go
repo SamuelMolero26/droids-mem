@@ -164,6 +164,7 @@ func TestE2E_HookStopSilentWhenQuiet(t *testing.T) {
 
 // UserPromptSubmit offers a same-project memory once per session.
 func TestE2E_HookUserPromptSubmitInjects(t *testing.T) {
+	t.Setenv("DROIDS_MEM_PROJECT", "")
 	home := t.TempDir()
 	db := filepath.Join(t.TempDir(), "mem.db")
 	work := t.TempDir()
@@ -187,6 +188,14 @@ func TestE2E_HookUserPromptSubmitInjects(t *testing.T) {
 
 	const title = "SLSA provenance for release.yml"
 	const learned = "Request an attestation from the builder before publishing."
+	const prompt = "SLSA provenance for release.yml"
+	submit := func(cwd, session string) string {
+		t.Helper()
+		payload := fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"cwd":%q,"prompt":%q}`, session, cwd, prompt)
+		return string(sessStdin(t, home, db, payload, "session", "hook"))
+	}
+	// Establish ownership at the main checkout before writing the first lesson.
+	submit(repo, "cc-main")
 	var relevant struct{ ID string }
 	mustParseJSON(t, sess(t, home, db, "save",
 		"--task-type", "release-project", "--kind", "error_resolution",
@@ -198,11 +207,10 @@ func TestE2E_HookUserPromptSubmitInjects(t *testing.T) {
 		"--title", otherTitle,
 		"--what", "A separate project enabled attestations.", "--learned", "Pin the attestation action."), &unrelated)
 
-	const prompt = "SLSA provenance for release.yml"
-	submit := func(cwd, session string) string {
-		t.Helper()
-		payload := fmt.Sprintf(`{"hook_event_name":"UserPromptSubmit","session_id":%q,"cwd":%q,"prompt":%q}`, session, cwd, prompt)
-		return string(sessStdin(t, home, db, payload, "session", "hook"))
+	unrelatedRepo := filepath.Join(work, "other", "release-project")
+	git("init", "-q", unrelatedRepo)
+	if got := submit(unrelatedRepo, "cc-other"); got != "" {
+		t.Fatalf("same basename leaked project memories: %q", got)
 	}
 	out := submit(nested, "cc-linked")
 	for _, want := range []string{relevant.ID, title, "[error_resolution]", "mem_get"} {

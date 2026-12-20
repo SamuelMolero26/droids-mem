@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gen_fixtures.sh — regenerates the golden per-version schema fixtures
-# (schema_v0.sql … schema_v9.sql) in this directory.
+# (schema_v0.sql … schema_v12.sql) in this directory.
 #
 # Each fixture is the sqlite_master dump of a database replayed through the
 # first N ladder rungs, plus a trailing `PRAGMA user_version = N;` stamp so a
@@ -12,7 +12,8 @@
 # version real installs actually sit at, and therefore the starting point of
 # the only upgrade path most users will ever run, rung 8→9. schema_v9.sql is
 # the state after authored_at (rung 8→9) and the start of rung 9→10, which
-# drops the unused pinned column.
+# drops pinned and review_after. v10 still has the global fingerprint index;
+# v11 has the scoped index and pre-rekey fingerprints.
 # (The 4-column recency indexes with id DESC land at rung 6→7, ADR-0033, so
 # schema_v7.sql carries trigram FTS + the 4-column indexes.)
 #
@@ -226,6 +227,22 @@ UPDATE archived_memories SET authored_at = created_at;
 SQL
 }
 
+apply_rung910() {
+    sqlite3 "$db" <<'SQL'
+ALTER TABLE memories DROP COLUMN pinned;
+ALTER TABLE archived_memories DROP COLUMN pinned;
+ALTER TABLE memories DROP COLUMN review_after;
+ALTER TABLE archived_memories DROP COLUMN review_after;
+SQL
+}
+
+apply_rung1011() {
+    sqlite3 "$db" <<'SQL'
+DROP INDEX idx_memories_fingerprint;
+CREATE UNIQUE INDEX idx_memories_fingerprint ON memories(fingerprint, task_type, kind);
+SQL
+}
+
 # dump_fixture writes the current sqlite_master as re-executable SQL plus the
 # user_version stamp. ORDER BY reproduces a loadable file: user objects first,
 # then indexes, then triggers. Excluded: the FTS5 shadow tables
@@ -260,3 +277,9 @@ apply_rung78
 dump_fixture schema_v8.sql 8
 apply_rung89
 dump_fixture schema_v9.sql 9
+apply_rung910
+dump_fixture schema_v10.sql 10
+apply_rung1011
+dump_fixture schema_v11.sql 11
+# Rung 11→12 rewrites data only, so v12 has the v11 shape.
+dump_fixture schema_v12.sql 12

@@ -170,7 +170,7 @@ func writeRelevanceText(rs []store.SearchResult) {
 	var b strings.Builder
 	b.WriteString("Relevant memories from prior sessions:\n")
 	for _, r := range rs {
-		fmt.Fprintf(&b, "- [%s] %s — %s\n", r.Kind, r.Title, r.Learned)
+		fmt.Fprintf(&b, "- [%s] %s%s — %s\n", r.Kind, r.Title, conflictNote(r), r.Learned)
 	}
 	fmt.Print(b.String())
 }

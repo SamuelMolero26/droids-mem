@@ -96,28 +96,19 @@ func TestSave_Supersede_NoDeleteWhenSkipped(t *testing.T) {
 	}
 }
 
-// TestSave_Supersede_TargetExemptFromDedupe: the named target is excluded from
-// the near-duplicate scan, so a reworded replacement is not self-defeatingly
-// skipped as a dup of the very row it replaces. The control proves the
-// exemption is load-bearing: the same near-dup WITHOUT supersedes is skipped.
+// TestSave_Supersede_TargetExemptFromDedupe: the named target is about to be
+// replaced, so it is not offered for judgment. The control proves the exemption
+// is load-bearing: the same save WITHOUT supersedes surfaces it.
 func TestSave_Supersede_TargetExemptFromDedupe(t *testing.T) {
 	base := userRule("use spaces for indentation in go files",
 		"prefer spaces over hard tabs across the whole go codebase always")
-	// Near-identical: one extra title token -> different fingerprint, Jaccard well above 0.85.
 	reworded := userRule("use spaces for indentation in go files now",
 		"prefer spaces over hard tabs across the whole go codebase always")
 
-	// Control: without supersedes, the reworded rule trips the near-dup gate.
 	control := newTestStore(t)
-	if _, err := control.Save(context.Background(), base); err != nil {
-		t.Fatalf("control base: %v", err)
-	}
-	cResp, err := control.Save(context.Background(), reworded)
-	if err != nil {
-		t.Fatalf("control reworded: %v", err)
-	}
-	if cResp.Status != "skipped" || cResp.Reason != "near_duplicate" {
-		t.Fatalf("control precondition failed: expected near_duplicate skip, got status=%q reason=%q (test fixture no longer near-dup)", cResp.Status, cResp.Reason)
+	mustSave(t, control, base)
+	if res := mustSave(t, control, reworded); len(res.Related) != 1 {
+		t.Fatalf("control: want the base rule as related, got %+v", res)
 	}
 
 	// Real path: naming the target as supersedes exempts it -> save lands, target deleted.
