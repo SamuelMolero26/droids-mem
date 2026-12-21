@@ -74,16 +74,24 @@ The four memory kinds are `error_resolution`, `task_pattern`, `user_rule`, and
 
 ### Project binding for agent hosts
 
-For a new Git project, start `serve --stdio` in the checkout. Stdio and the
-prompt hook reserve its lowercase main checkout name for that Git common
-directory. Linked worktrees share the binding. A different repository with
-the same name cannot claim it.
+In a Git repository this is automatic. The first time stdio or the prompt hook
+runs in a checkout, it binds the project named after the main checkout
+(lowercase) to that repository, including memories that already exist. Linked
+worktrees share the binding. Characters a project name cannot hold become `-`,
+so `My App` is `my-app`.
 
-**Existing memories without a workspace binding**, non-Git workspaces and
-same-name collisions require an explicit selection. Set `DROIDS_MEM_PROJECT`
-in that project's host environment and restart the server. Use the existing
-slug to select those memories, or a different slug for an unrelated project.
-The override takes precedence over Git; do not set it globally across repos.
+A different repository with the same name cannot claim it. If the project
+belongs to the other checkout, for example after moving it, take it over and
+restart the agent host:
+
+```sh
+droids-mem bind           # show the binding and its memory count
+droids-mem bind --force   # move the project to this repository
+```
+
+For a non-Git workspace, or a checkout whose name differs from its project
+slug, set `DROIDS_MEM_PROJECT` in that project's host environment and restart
+the server. It takes precedence over Git; do not set it globally across repos.
 
 ```sh
 DROIDS_MEM_PROJECT=billing droids-mem serve --stdio

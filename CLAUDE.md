@@ -33,6 +33,7 @@ Both suites isolate `DROIDS_MEM_DB` and `DROIDS_MEM_HOME` per test.
 |-----|---------|-------|
 | `DROIDS_MEM_DB` | `~/.droids-mem/mem.db` | Always override in tests |
 | `DROIDS_MEM_HOME` | `~/.droids-mem/` | token, pid, log files |
+| `DROIDS_MEM_PROJECT` | Git checkout name | Project the agent tools are bound to; required for HTTP and non-Git hosts |
 | `DROIDS_MEM_MCP_TOKEN` | auto (see state pkg) | Bearer token for `/mcp` |
 | `DROIDS_MEM_MCP_ADDR` | `127.0.0.1:7777` | Bind address (loopback by default; non-loopback logs a plaintext warning) |
 | `DROIDS_MEM_MCP_ENDPOINT` | `/mcp` | `/healthz` + `/identity` always unauthenticated |
@@ -150,6 +151,18 @@ Session retention: on `session_summary` save, delete oldest if > 5 for that `tas
 - All flags long-form. No short aliases in V1.
 - `--dry-run` on `save` → structured JSON + exit `10`.
 - Error envelope: `{status, code, field?, message, input?, retryable, suggestion}`.
+
+## Project binding
+
+Agent tools and the prompt hook see one project, chosen by the host, never by a
+tool argument. For stdio and hooks it is the main checkout's lowercase name,
+claimed by the first Git common directory that opens it (`meta` key
+`project.root.<name>`). Existing rows do not block the claim: an upgrade or a
+shared-pool import must never lock users out of their own memories. A second
+same-name repository is refused until the operator runs `droids-mem bind
+--force`, which is CLI-only so an agent cannot grant itself access.
+`store.ProjectSlug` turns names that are not slugs into one (`My App` ->
+`my-app`), and bound agents may pass either form. Operator commands stay strict.
 
 ## MCP contract
 

@@ -173,6 +173,7 @@ func (e *ValidationError) Error() string {
 }
 
 func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error) {
+	req.TaskType = s.hostTaskType(req.TaskType)
 	scrubReport, err := validate(&req)
 	if err != nil {
 		return nil, err

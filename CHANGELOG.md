@@ -8,6 +8,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **Existing memories open by default after the project-isolation upgrade.** The
+  first Git checkout with a project's name claims it, whether or not it already
+  has memories. A second repository with the same name is refused; the new
+  `droids-mem bind --force` moves the project to it. Folder names such as
+  `My App` map to a valid project (`my-app`), and agents may pass either form.
 - **Related lessons work beyond English.** They are matched on character
   trigrams of `title` and `learned`, measured against the shorter of the two,
   so other scripts, word forms and long rewrites are found. Search re-ranking
