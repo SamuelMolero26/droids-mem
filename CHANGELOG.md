@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **`mem_corpus` recaps belong to the current project and open directly.** They
+  no longer mix in other projects' sessions, and each carries the `id` for
+  `mem_get`. The project list and counts still cover everything.
 - **Cross-project search no longer suggests a refused call.** With
   `all_projects=true`, `mem_search` now says that `mem_get` opens only the bound
   project's results.

@@ -293,3 +293,58 @@ func TestCrossProjectSearch_HintMatchesGetAccess(t *testing.T) {
 		t.Fatalf("foreign get = %+v, want a refusal naming the bound project", res)
 	}
 }
+
+// A host-bound store must list only its own project's recaps, filtered before
+// the limit (a newer foreign recap must not displace limit=1), and each recap
+// must carry the id that opens it with one mem_get. The project list stays
+// complete: it is the documented way to discover other projects.
+func TestCorpusHandler_ProjectRecapsOpenDirectly(t *testing.T) {
+	op := newTestStore(t)
+	ctx := t.Context()
+	corpus := func(project string) corpusResponse {
+		t.Helper()
+		res, err := corpusHandler(op.ForProject(project))(ctx, mcp.CallToolRequest{}, corpusArgs{Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var resp corpusResponse
+		if err := json.Unmarshal([]byte(okText(t, res)), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	recap := func(project, learned string, ts int64) string {
+		t.Helper()
+		m, err := op.Save(ctx, store.SaveRequest{
+			TaskType: project, Kind: "session_summary", Title: project + " recap", What: "session", Learned: learned,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := op.DB().Exec(`UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?`, ts, ts, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	mine := recap("crm_upload", "cap uploads at 200 rows", 100)
+	recap("kyoto-trip", "reserve the tea ceremony", 200)
+
+	bound := corpus("crm_upload")
+	if len(bound.RecentSessions) != 1 || bound.RecentSessions[0].ID != mine {
+		t.Fatalf("recent_sessions = %+v, want only %s", bound.RecentSessions, mine)
+	}
+	if len(bound.TaskTypes) != 2 || bound.Total != 2 || len(bound.Help) != 0 {
+		t.Errorf("corpus = %+v, want both projects counted and no help", bound)
+	}
+	got, err := getHandler(op.ForProject("crm_upload"))(ctx, mcp.CallToolRequest{}, getArgs{ID: mine})
+	if err != nil || got.IsError {
+		t.Errorf("recap id does not open with mem_get: %+v, %v", got, err)
+	}
+
+	// Silence would read as "no sessions yet", so an unbound reply says why.
+	unbound := corpus("")
+	if len(unbound.RecentSessions) != 0 || len(unbound.TaskTypes) != 2 ||
+		len(unbound.Help) != 1 || !strings.Contains(unbound.Help[0], "DROIDS_MEM_PROJECT") {
+		t.Errorf("unbound corpus = %+v, want the project list plus how to bind", unbound)
+	}
+}

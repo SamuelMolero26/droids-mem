@@ -298,6 +298,7 @@ type corpusArgs struct {
 // ("manual" for explicit saves, "auto" for the session-end path) so the
 // agent can tell its own recaps apart from automatic ones.
 type RecentSessionStub struct {
+	ID        string `json:"id"`
 	Title     string `json:"title"`
 	CreatedAt int64  `json:"created_at"`
 	Origin    string `json:"origin,omitempty"`
@@ -308,11 +309,12 @@ type corpusResponse struct {
 	ByKind         map[string]int        `json:"by_kind"`
 	Total          int                   `json:"total"`
 	RecentSessions []RecentSessionStub   `json:"recent_sessions,omitempty"`
+	Help           []string              `json:"help,omitempty"`
 }
 
 func corpusToolDef() mcp.Tool {
 	return mcp.NewTool("mem_corpus",
-		mcp.WithDescription("Counts by task_type and kind, plus recent session titles. Only if unsure of the task_type."),
+		mcp.WithDescription("Counts by task_type and kind, plus this project's recent sessions; mem_get an id. Only if unsure of the task_type."),
 		mcp.WithInteger("limit",
 			mcp.Description("Default 5, max 20."),
 			mcp.DefaultNumber(5), mcp.Min(1), mcp.Max(20),
@@ -341,8 +343,13 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 			return toolErr(err), nil
 		}
 
+		// Without a bound project the counts still help; the recaps cannot be
+		// listed, so say why instead of returning none.
+		var help []string
 		sessions, err := st.RecentSummaries(ctx, limit)
-		if err != nil {
+		if ve, ok := errors.AsType[*store.ValidationError](err); ok {
+			sessions, help = &store.RecentSessionsResponse{}, []string{"recent_sessions needs a bound project: " + ve.Suggestion}
+		} else if err != nil {
 			return toolErr(err), nil
 		}
 
@@ -353,7 +360,7 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 
 		stubs := make([]RecentSessionStub, 0, len(sessions.Sessions))
 		for _, s := range sessions.Sessions {
-			stubs = append(stubs, RecentSessionStub{Title: s.Title, CreatedAt: s.CreatedAt, Origin: s.Origin})
+			stubs = append(stubs, RecentSessionStub{ID: s.ID, Title: s.Title, CreatedAt: s.CreatedAt, Origin: s.Origin})
 		}
 
 		resp := corpusResponse{
@@ -361,6 +368,7 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 			ByKind:         counts.ByKind,
 			Total:          counts.Total,
 			RecentSessions: stubs,
+			Help:           help,
 		}
 		return toolJSON(resp)
 	}
