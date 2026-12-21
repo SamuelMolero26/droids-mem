@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 
 	"github.com/samuelmolero26/droids-mem/internal/store"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -108,4 +110,16 @@ func failValidation(ve *store.ValidationError, fallbackSuggestion string, extra 
 	opts := append([]func(*errResponse){withField(ve.Field), withSuggestion(suggestion)}, extra...)
 	writeError(code, ve.Message, ve.Retryable, opts...)
 	exitWith(ExitUsage)
+}
+
+// rejectBlankFilters is the PreRunE of commands whose filters mean "everything"
+// when omitted. A flag passed blank is usually an unset shell variable, so it
+// must not widen the result, least of all for prune --apply.
+func rejectBlankFilters(cmd *cobra.Command, _ []string) error {
+	for _, name := range []string{"id", "kind", "task-type"} {
+		if f := cmd.Flags().Lookup(name); f != nil && f.Changed && strings.TrimSpace(f.Value.String()) == "" {
+			return fmt.Errorf("--%s must not be blank; omit it to leave that filter off", name)
+		}
+	}
+	return nil
 }

@@ -36,6 +36,7 @@ or consolidate manually.`,
   droids-mem prune --task-type crm_upload --apply
   droids-mem prune --suggest-dupes
   droids-mem prune --suggest-dupes --task-type crm_upload --threshold 0.7`,
+		PreRunE: rejectBlankFilters,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := a.store()
 			if err != nil {

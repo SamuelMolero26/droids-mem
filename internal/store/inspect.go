@@ -64,9 +64,9 @@ func (s *Store) List(ctx context.Context, req ListRequest) (*ListResponse, error
 	var conditions []string
 	var args []any
 
-	if req.TaskType != "" {
+	if taskType := strings.ToLower(strings.TrimSpace(req.TaskType)); taskType != "" {
 		conditions = append(conditions, "task_type = ?")
-		args = append(args, req.TaskType)
+		args = append(args, taskType)
 	}
 	if req.Kind != "" {
 		conditions = append(conditions, "kind = ?")

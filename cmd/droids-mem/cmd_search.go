@@ -24,6 +24,7 @@ func newSearchCmd(a *app) *cobra.Command {
   droids-mem search --query "phone" --task-type crm_upload --kind error_resolution
   droids-mem search --query "auth failure" --limit 10
   droids-mem search --query "retry pattern" --all-projects`,
+		PreRunE: rejectBlankFilters,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := a.store()
 			if err != nil {
