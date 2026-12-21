@@ -91,6 +91,10 @@ var (
 	shareStrip = lipgloss.NewStyle().Foreground(colStripped)   // ✗ STRIPPED label
 	shareWarn  = lipgloss.NewStyle().Foreground(colAmber)
 	shareBtn   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#0A0A0A")).Background(colAmber).Padding(0, 1)
+
+	// Project picker dialog — cyan border, same as the focused pane.
+	projectBox = lipgloss.NewStyle().
+			Border(lipgloss.RoundedBorder()).BorderForeground(paneBorderHighlight).Padding(0, 2)
 )
 
 // chromeRow lays out a full-width header/search/footer row. No background — the
