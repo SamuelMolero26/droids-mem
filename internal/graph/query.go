@@ -23,7 +23,7 @@ const (
 	// re-query with, never a specific invocation ("graph_symbol" vs
 	// "droids-mem graph symbol"). The agent already holds the surface it just
 	// called; the qname is the only missing payload and it is in the rows.
-	expandHint    = "neighbors are signatures only; re-query a neighbor's exact qname to see its body"
+	expandHint    = "re-query a neighbor's qname for its body"
 	ambiguousHint = "multiple symbols share that name; re-query with one of the qnames in matches"
 	searchHint    = "no exact symbol match; these are the closest by relevance — re-query with one qname from matches for its full body, callers, and callees"
 	maxSeeds      = 10  // search-fallback menu size
@@ -46,8 +46,8 @@ const (
 	// path that does carry the answer: a type WITH methods points at them
 	// (blastTypeHint); a const/var or a method-less type has no call-graph handle
 	// at all, so its uses are reference-level and unindexed (blastRefHint).
-	blastTypeHint = "transitive_callers is a call-edge metric (func/method); for a type, query its methods with direction=up to gauge dependents"
-	blastRefHint  = "transitive_callers is a call-edge metric (func/method); this symbol has no call edges, and reference-level usage is not indexed"
+	blastTypeHint = "transitive_callers covers funcs and methods only; for a type, query its methods with direction=up"
+	blastRefHint  = "transitive_callers covers funcs and methods only; uses of this symbol are not indexed, so grep for them"
 	// implementers ARE the blast radius of a method-signature change on an
 	// interface — the exact must-update set (issue #48), not the call-edge
 	// closure. Scoped so implementers_total:0 reads as "no REPO implementer",
@@ -57,14 +57,14 @@ const (
 	// retained slice is same-package-first then alphabetical — a partial slice,
 	// NOT the closest callers. callers_total/callees_total carry the real count
 	// (depth=1 only). Redirect: narrow with direction+depth=1 or graph_package.
-	truncatedHint = "neighbor list is a partial slice at the cap (see *_total), not the closest — narrow with a single direction at depth=1, or graph_package"
+	truncatedHint = "neighbor list is a partial slice (see *_total), not the closest; narrow with one direction at depth=1, or graph_package"
 	// rebuildingHint is attached only when a row is changed: an answer drawn
 	// from untouched files is current and needs no wait.
-	rebuildingHint = "rows marked changed come from files edited since indexing and may be out of date; a rebuild is running — use graph_build_wait to block until ready, or retry"
+	rebuildingHint = "rows marked changed may be out of date; graph_build_wait, then retry"
 	// additionsHint covers what no row flag can: a caller or implementer added
 	// in a changed file is absent until the rebuild lands, even when every
 	// returned row is from an untouched file. %d is ChangedFilesTotal.
-	additionsHint = "%d file(s) changed since indexing, so callers/implementers added there may be missing and rows marked changed may be out of date; a rebuild is running — graph_build_wait gives complete lists"
+	additionsHint = "%d file(s) changed since indexing: callers added there may be missing and rows marked changed out of date; graph_build_wait, then retry for complete lists"
 	// carriedHint names WHICH half of a carried answer is degraded. Carried
 	// alone is a bare fact, and the safe reading of a bare fact is to distrust
 	// the whole response — which discards a freshly-analyzed caller list, the
@@ -79,7 +79,7 @@ const (
 	// the later truncatedHint append — see the ordered chain comment in
 	// Symbol() (design D5/D7). Attached only when Precision == "syntactic";
 	// a "resolved" (Go) answer needs no caveat.
-	syntacticHint = "this symbol is mapper-tier (non-Go): its callers/callees are syntactically resolved from names and lexical containment, not type-checked — treat an ambiguous call site's candidates as approximate, not exact"
+	syntacticHint = "non-Go symbol: callers/callees are matched by name, not type-checked; treat them as approximate"
 	// directiveHints surface Next.js file-level pragmas that sit outside
 	// OutlineSymbol.Range (P3). Detected by detectDirective's walk of the
 	// JavaScript directive prologue (mapper_scan.go) and persisted to

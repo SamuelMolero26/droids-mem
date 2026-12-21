@@ -2,11 +2,11 @@ package store
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"time"
 )
 
 // Growth warning thresholds (ADR-0010). The first two fire at 80% of a ceiling so
@@ -34,7 +34,7 @@ type ContextTokens struct {
 }
 
 // estimateTokens uses the ratio measured on real bundles with Claude Sonnet:
-// 2.3 to 2.6 bytes per token. Structured JSON is far denser than prose, so the
+// 2.2 to 2.6 bytes per token. Bundles are far denser than prose, so the
 // common bytes/4 rule reports little more than half the real cost.
 func estimateTokens(bytes int) int { return bytes * 10 / 24 }
 
@@ -150,18 +150,12 @@ func (s *Store) contextTokens(ctx context.Context) ([]ContextTokens, error) {
 			}
 			return nil, fmt.Errorf("size context for %s: %w", tt.TaskType, err)
 		}
-		resp.TrimForAgent()
-		var sizes [3]int
-		for i, v := range []any{resp, []any{resp.LastSession, resp.UserRules}, resp.Browse} {
-			b, err := json.Marshal(v)
-			if err != nil {
-				return nil, fmt.Errorf("size context for %s: %w", tt.TaskType, err)
-			}
-			sizes[i] = len(ShortenIDs(b))
-		}
+		size := func(r *ContextResponse) int { return estimateTokens(len(RenderContext("", r, time.Now()))) }
 		costs = append(costs, ContextTokens{
 			TaskType: tt.TaskType,
-			Total:    estimateTokens(sizes[0]), Always: estimateTokens(sizes[1]), Browse: estimateTokens(sizes[2]),
+			Total:    size(resp),
+			Always:   size(&ContextResponse{LastSession: resp.LastSession, UserRules: resp.UserRules}),
+			Browse:   size(&ContextResponse{Browse: resp.Browse}),
 		})
 	}
 	slices.SortStableFunc(costs, func(a, b ContextTokens) int { return b.Total - a.Total })

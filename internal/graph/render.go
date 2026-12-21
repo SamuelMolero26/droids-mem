@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/odvcencio/gotreesitter/grammars"
+
+	"github.com/samuelmolero26/droids-mem/internal/toon"
 )
 
 // TOON rendering of graph responses (ADR-0027). The code-graph surface answers
@@ -95,9 +97,9 @@ func writeNavigationDestinations(b *strings.Builder, destinations []NavigationDe
 		return
 	}
 	keys := []string{"operation", "evidence", "certainty", "raw", "destination", "route", "target_file", "target_qname", "loc"}
-	b.WriteString(header("destinations", len(destinations), keys))
+	b.WriteString(toon.Header("destinations", len(destinations), keys))
 	for _, destination := range destinations {
-		b.WriteString(row(
+		b.WriteString(toon.Row(
 			destination.Operation,
 			destination.Evidence,
 			destination.Certainty,
@@ -119,9 +121,9 @@ func writeUnresolvedNavigationDestinations(
 		return
 	}
 	keys := []string{"operation", "evidence", "raw", "destination", "reason", "loc"}
-	b.WriteString(header("unresolved_destinations", len(destinations), keys))
+	b.WriteString(toon.Header("unresolved_destinations", len(destinations), keys))
 	for _, destination := range destinations {
-		b.WriteString(row(
+		b.WriteString(toon.Row(
 			destination.Operation,
 			destination.Evidence,
 			destination.RawDestination,
@@ -141,9 +143,9 @@ func RenderPackage(r *PackageResponse) string {
 
 	if len(r.Symbols) > 0 {
 		keys := []string{"qname", "kind", "signature", "doc", "loc"}
-		b.WriteString(header("symbols", len(r.Symbols), keys))
+		b.WriteString(toon.Header("symbols", len(r.Symbols), keys))
 		for _, s := range r.Symbols {
-			b.WriteString(row(s.QName, s.Kind, s.Signature, s.Doc, rowLoc(s.File, s.Line, s.Changed)))
+			b.WriteString(toon.Row(s.QName, s.Kind, s.Signature, s.Doc, rowLoc(s.File, s.Line, s.Changed)))
 		}
 	} else {
 		b.WriteString("symbols: none\n")
@@ -162,9 +164,9 @@ func RenderPackage(r *PackageResponse) string {
 		}
 	}
 	if len(r.Areas) > 0 {
-		b.WriteString(header("areas", len(r.Areas), []string{"path", "files"}))
+		b.WriteString(toon.Header("areas", len(r.Areas), []string{"path", "files"}))
 		for _, area := range r.Areas {
-			b.WriteString(row(area.Path, strconv.Itoa(area.Files)))
+			b.WriteString(toon.Row(area.Path, strconv.Itoa(area.Files)))
 		}
 		if r.AreasTotal > 0 {
 			fmt.Fprintf(&b, "areas_total: %d\n", r.AreasTotal)
@@ -196,7 +198,7 @@ func writeFreshness(b *strings.Builder, f Freshness) {
 			len(f.ChangedFiles), f.ChangedFilesTotal, strings.Join(f.ChangedFiles, ", ")))
 	}
 	if f.Rebuilding {
-		msgs = append(msgs, "REBUILDING (async rebuild in progress)")
+		msgs = append(msgs, "REBUILDING")
 	}
 	// Only surfaced when NOT stale: a stale graph's failure state is already
 	// distinguishable via IndexError above, and showing this alongside a
@@ -228,7 +230,7 @@ func writeFreshness(b *strings.Builder, f Freshness) {
 	// tier never sets this — its test declarations ARE indexed (see
 	// PackageResponse.Tests for that half of the story).
 	if f.TestsSkipped > 0 {
-		msgs = append(msgs, fmt.Sprintf("tests_skipped: %d test file(s) were not indexed, so caller counts and transitive_callers understate — grep for test callers if that matters", f.TestsSkipped))
+		msgs = append(msgs, fmt.Sprintf("tests_skipped: %d test file(s) not indexed, so caller counts understate", f.TestsSkipped))
 	}
 	if len(msgs) == 0 {
 		return
@@ -241,32 +243,10 @@ func writeNeighbors(b *strings.Builder, name string, ns []Neighbor) {
 		return
 	}
 	keys := []string{"qname", "signature", "loc", "depth"}
-	b.WriteString(header(name, len(ns), keys))
+	b.WriteString(toon.Header(name, len(ns), keys))
 	for _, n := range ns {
-		b.WriteString(row(n.QName, n.Signature, rowLoc(n.File, n.Line, n.Changed), strconv.Itoa(n.Depth)))
+		b.WriteString(toon.Row(n.QName, n.Signature, rowLoc(n.File, n.Line, n.Changed), strconv.Itoa(n.Depth)))
 	}
-}
-
-func header(name string, n int, keys []string) string {
-	return name + "[" + strconv.Itoa(n) + "]{" + strings.Join(keys, ",") + "}:\n"
-}
-
-func row(vals ...string) string {
-	out := make([]string, len(vals))
-	for i, v := range vals {
-		out[i] = quote(v)
-	}
-	return "  " + strings.Join(out, ",") + "\n"
-}
-
-// quote wraps a value in double quotes only when it carries the row delimiter
-// or a quote — signatures ("func(a, b)") always trip this; qnames and locs
-// never do.
-func quote(s string) string {
-	if strings.ContainsAny(s, ",\"") {
-		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
-	}
-	return s
 }
 
 func loc(file string, line int) string {
