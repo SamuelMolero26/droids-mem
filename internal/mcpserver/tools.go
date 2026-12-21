@@ -239,18 +239,7 @@ func contextHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, 
 		if resp.OmittedCount > 0 {
 			resp.Help = append(resp.Help, "Call mem_search for omitted memories, then mem_get with a result id")
 		}
-		trim := func(m *store.ContextMemory) {
-			m.Tier, m.CreatedAt, m.ExpandCount, m.LastExpandedAt = "", 0, 0, 0
-		}
-		if resp.LastSession != nil {
-			trim(resp.LastSession)
-		}
-		for i := range resp.UserRules {
-			trim(&resp.UserRules[i])
-		}
-		for i := range resp.Browse {
-			trim(&resp.Browse[i])
-		}
+		resp.TrimForAgent()
 		return toolJSONBounded(
 			contextEnvelope{SessionID: sid, Context: resp},
 			store.MaxContextResponseBytes,

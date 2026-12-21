@@ -189,7 +189,7 @@ droids-mem graph ui
 ## Operations
 
 ```sh
-droids-mem doctor             # Check and repair the memory index
+droids-mem doctor             # Check and repair the index; estimate mem_context tokens
 droids-mem upgrade            # Upgrade a non-Homebrew installation
 brew upgrade droids-mem       # Upgrade a Homebrew installation
 droids-mem serve --help       # Manual HTTP or stdio MCP operation

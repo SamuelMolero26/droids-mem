@@ -38,6 +38,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first open (schema v12); no row is removed.
 
 ### Added
+- **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
+  one default `mem_context` call adds, per tier, for the five costliest projects,
+  and warns above 10,000.
 - **Swift repos now get a code graph.** `.swift` files are indexed by the
   syntactic mapper tier alongside Python/TS/JS: types, protocols, methods,
   initializers, extensions (nested under the extended type) and member

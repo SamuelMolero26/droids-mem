@@ -17,6 +17,8 @@ Default mode runs in this order:
   2. Rebuild FTS index if integrity-check failed
   3. Optimize FTS index (merge segments)
   4. VACUUM (reclaim free pages in the DB file)
+  5. Estimate what one default mem_context call costs an agent, in tokens, for
+     the costliest projects (context_tokens_est)
 
 Pass --scrub-stats to skip the FTS pipeline and instead emit an aggregate
 report of scrub coverage across the corpus (rows_total, rows_with_redactions,
