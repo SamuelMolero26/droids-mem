@@ -76,6 +76,9 @@ func (m Model) bodyView(bodyH int) string {
 	if m.mode == modeShare { // amber confirm dialog, centered over a dimmed list
 		return lipgloss.Place(m.width, bodyH, lipgloss.Center, lipgloss.Center, m.shareDialog())
 	}
+	if m.mode == modeProject { // project picker, centered like the share dialog
+		return lipgloss.Place(m.width, bodyH, lipgloss.Center, lipgloss.Center, m.projectDialog())
+	}
 	return row
 }
 
@@ -194,7 +197,7 @@ func (m Model) footerView() string {
 		footerKey.Render("^s") + footerStyle.Render(" share   ") +
 		footerKey.Render("^p") + footerStyle.Render(" pull   ") +
 		footerKey.Render("s") + footerStyle.Render(" scope   ") +
-		footerKey.Render("p") + footerStyle.Render(" project   ") +
+		footerKey.Render("p") + footerStyle.Render(" project›   ") +
 		footerKey.Render("^d") + footerStyle.Render(" delete")
 	if it, ok := m.list.SelectedItem().(listItem); ok && it.shared {
 		left += "   " + footerKey.Render("^x") + footerStyle.Render(" unshare")

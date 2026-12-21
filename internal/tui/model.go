@@ -38,16 +38,6 @@ func scopeLabel(s string) string {
 	return s
 }
 
-// projectName resolves the PROJECT cycle position to a slug: projectIdx 0 is
-// "all projects" (""), 1..len(taskTypes) picks that entry. The slug list is
-// dynamic (the corpus census), unlike the fixed scopeFilters rotation.
-func (m Model) projectName() string {
-	if m.projectIdx <= 0 || m.projectIdx > len(m.taskTypes) {
-		return ""
-	}
-	return m.taskTypes[m.projectIdx-1].TaskType
-}
-
 // focus is which of the three panes owns the arrow keys (ADR-0021). Printable
 // keys always feed search regardless of focus; tab cycles this.
 type focus int
@@ -64,7 +54,8 @@ type mode int
 const (
 	modeNormal mode = iota
 	modeConfirm
-	modeShare // share-confirm dialog: flip selected memories into the shared pool
+	modeShare   // share-confirm dialog: flip selected memories into the shared pool
+	modeProject // project picker: scroll or type to select the PROJECT filter
 )
 
 // sidebarKinds is the fixed KINDS rotation shown in the sidebar; "" is the
@@ -85,7 +76,7 @@ type queryDesc struct {
 	search   string
 	kind     string
 	scope    string // "" = all; "personal"|"shared" (SCOPE filter, cycled by `s`)
-	taskType string // "" = all projects; a slug (PROJECT filter, cycled by `p`)
+	taskType string // "" = all projects; a slug (PROJECT filter, picked by `p`)
 }
 
 // --- messages ---
@@ -132,10 +123,11 @@ type Model struct {
 	mode  mode
 	focus focus
 
-	search    textinput.Model
-	repoInput textinput.Model // pool git repo path, edited in the share modal (ADR-0028)
-	list      list.Model
-	detail    viewport.Model
+	search       textinput.Model
+	repoInput    textinput.Model // pool git repo path, edited in the share modal (ADR-0028)
+	projectInput textinput.Model // type-to-filter field of the project picker
+	list         list.Model
+	detail       viewport.Model
 
 	kindIdx  int
 	scopeIdx int
@@ -144,10 +136,12 @@ type Model struct {
 	shared   int // scope=='shared' census, feeds the SCOPE sidebar section
 
 	// taskTypes is the per-project census (ListTaskTypes) feeding the `p`
-	// PROJECT cycle; projectIdx 0 = all projects. Refreshed wherever counts
-	// refresh so a pull/delete never leaves the cycle stale.
-	taskTypes  []store.TaskTypeCount
-	projectIdx int
+	// project picker (see project_picker.go); its first entry is the synthetic
+	// "all projects" row. Refreshed wherever counts refresh so a pull/delete
+	// never leaves the picker stale.
+	taskTypes     []store.TaskTypeCount
+	projectCursor int // picker row (into filteredProjects) under the cursor
+	projectOffset int // first visible picker row (scroll window)
 
 	// selected is the multi-select set for sharing (row id → chosen). Empty means
 	// the share action targets the cursor row instead.
@@ -187,6 +181,11 @@ func New(s *store.Store, version string) Model {
 	ri.Prompt = ""
 	ri.Cursor.Style = lipgloss.NewStyle().Foreground(colSelect)
 
+	pi := textinput.New()
+	pi.Placeholder = "type to search projects…"
+	pi.Prompt = "› "
+	pi.Cursor.Style = lipgloss.NewStyle().Foreground(colSelect)
+
 	// selected is shared by reference with the delegate so ticked rows render a
 	// dot without threading state through every Render; it's cleared in place
 	// (never reassigned) so the delegate keeps pointing at the live set.
@@ -198,15 +197,16 @@ func New(s *store.Store, version string) Model {
 	l.SetShowStatusBar(false)
 
 	m := Model{
-		store:     s,
-		mode:      modeNormal,
-		focus:     focusList,
-		list:      l,
-		search:    ti,
-		repoInput: ri,
-		counts:    map[string]int{},
-		selected:  selected,
-		version:   version,
+		store:        s,
+		mode:         modeNormal,
+		focus:        focusList,
+		list:         l,
+		search:       ti,
+		repoInput:    ri,
+		projectInput: pi,
+		counts:       map[string]int{},
+		selected:     selected,
+		version:      version,
 	}
 	return m
 }
@@ -268,16 +268,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case taskTypesMsg:
 		if msg.err == nil {
 			m.taskTypes = msg.types
-			// Re-derive the cycle position from the active slug: a refresh
-			// (delete/pull) can reorder or drop projects, and a stale index
-			// would silently filter by the wrong project. A vanished slug
-			// clears the filter back to all projects.
-			m.projectIdx = 0
+			// A refresh (delete/pull) can drop the active project; a vanished
+			// slug clears the filter back to all projects rather than
+			// silently filtering by a project that no longer exists.
 			if m.query.taskType != "" {
 				found := false
-				for i, tt := range m.taskTypes {
+				for _, tt := range m.taskTypes {
 					if tt.TaskType == m.query.taskType {
-						m.projectIdx, found = i+1, true
+						found = true
 						break
 					}
 				}
@@ -285,6 +283,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.query.taskType = ""
 				}
 			}
+			m.clampProjectCursor()
 		}
 		return m, nil
 
@@ -382,6 +381,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	}
+	if m.mode == modeProject {
+		return m.handleProjectKey(msg)
+	}
 	return m.handleNormalKey(msg)
 }
 
@@ -450,7 +452,7 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.loadCmd(m.gen, m.query)
 		}
 		if m.query.taskType != "" { // then an active project filter
-			m.query.taskType, m.projectIdx = "", 0
+			m.query.taskType = ""
 			m.gen++
 			return m, m.loadCmd(m.gen, m.query)
 		}
@@ -480,14 +482,12 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.loadCmd(m.gen, m.query)
 	}
 
-	// `p` cycles the PROJECT filter the same way: all → each project in the
-	// corpus census → all. Same empty-search-box rule as `s` (and the same
-	// cost: a search cannot begin with 'p' from empty).
+	// `p` opens the project picker: scroll the census with the arrows or type
+	// to filter it, enter selects. Same empty-search-box rule as `s` (and the
+	// same cost: a search cannot begin with 'p' from empty).
 	if msg.String() == "p" && m.search.Value() == "" {
-		m.projectIdx = (m.projectIdx + 1) % (len(m.taskTypes) + 1)
-		m.query.taskType = m.projectName()
-		m.gen++
-		return m, m.loadCmd(m.gen, m.query)
+		m.openProjectPicker()
+		return m, nil
 	}
 
 	// Everything else is text input into the search box (always-on, ADR-0021). A
@@ -585,7 +585,7 @@ func (m Model) detailCmd(gen int, id string) tea.Cmd {
 	}
 }
 
-// taskTypesCmd loads the per-project census feeding the `p` cycle. Refreshed
+// taskTypesCmd loads the per-project census feeding the `p` picker. Refreshed
 // alongside countsCmd after every mutation so deleted/pull-imported projects
 // appear and vanish without a restart.
 func (m Model) taskTypesCmd() tea.Cmd {

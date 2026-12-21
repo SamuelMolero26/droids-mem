@@ -192,9 +192,12 @@ export const keys = weighted([
   [3, key("\\x18")], // unshare
   [4, key(" ")],
   [3, key("s")],
-  [3, key("p")], // project cycle
-  [2, key("pp")], // double cycle: lands two projects over, or wraps to all
-  [2, key("ps")], // project + scope filters compose
+  [3, key("p")], // project picker opens
+  [3, key("p\\x1b[B\\r")], // picker: scroll down + select — applies a project filter
+  [3, key("ptask1\\r")], // picker: type-to-filter + select
+  [2, key("p\\x1b[B\\x1b")], // picker: scroll, then esc cancels (filter unchanged)
+  [2, key("pp")], // second p types into the picker filter
+  [2, key("ps")], // picker filter text (esc/enter elsewhere backs out)
   [2, key("\\x04n")], // delete prompt, cancelled: must not drop the row
   [2, key("\\x13\\x1b")], // share dialog, cancelled
   [2, key("\\x1b\\[Z")], // shift+tab: focus backwards
