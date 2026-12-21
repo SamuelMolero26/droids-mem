@@ -50,24 +50,16 @@ func (s *Store) ResolveWorkspace(ctx context.Context, name, commonDir string) (s
 	if project == "" || commonDir == "" {
 		return "", errors.New("missing or invalid workspace project")
 	}
-	key, want := "project.root."+project, workspaceOwner(commonDir)
 	var owner string
-	read := func() error {
-		return s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&owner)
-	}
-	err := read()
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, "project.root."+project).Scan(&owner)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := s.db.ExecContext(ctx, `
-			INSERT INTO meta(key, value) VALUES (?, ?)
-			ON CONFLICT(key) DO NOTHING`, key, want); err != nil {
-			return "", fmt.Errorf("bind workspace: %w", err)
-		}
-		err = read()
+		project, _, err = s.BindWorkspace(ctx, name, commonDir, false)
+		return project, err
 	}
 	if err != nil {
 		return "", fmt.Errorf("read workspace binding: %w", err)
 	}
-	if owner != want {
+	if owner != workspaceOwner(commonDir) {
 		return "", ErrProjectBoundElsewhere
 	}
 	return project, nil

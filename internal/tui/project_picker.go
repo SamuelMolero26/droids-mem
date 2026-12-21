@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -32,26 +33,15 @@ func (m Model) projectEntries() []projectEntry {
 // synthetic row). An empty filter shows everything.
 func (m Model) filteredProjects() []projectEntry {
 	q := strings.ToLower(strings.TrimSpace(m.projectInput.Value()))
-	entries := m.projectEntries()
-	if q == "" {
-		return entries
-	}
-	out := entries[:0]
-	for _, e := range entries {
-		if strings.Contains(strings.ToLower(e.label), q) {
-			out = append(out, e)
-		}
-	}
-	return out
+	return slices.DeleteFunc(m.projectEntries(), func(e projectEntry) bool {
+		return !strings.Contains(strings.ToLower(e.label), q)
+	})
 }
 
 // projectPageSize is how many picker rows the dialog shows at once. It tracks
 // the terminal height so the dialog (title + filter + rows + hint + border +
 // a spare row) fills its pane without overflowing it, capped at 20 rows.
 func (m Model) projectPageSize() int {
-	if m.height <= 0 {
-		return 20
-	}
 	return min(20, max(1, m.height-15))
 }
 
@@ -61,13 +51,7 @@ func (m *Model) openProjectPicker() {
 	m.mode = modeProject
 	m.projectInput.SetValue("")
 	m.projectInput.Focus()
-	m.projectCursor = 0
-	for i, e := range m.filteredProjects() {
-		if e.slug == m.query.taskType {
-			m.projectCursor = i
-			break
-		}
-	}
+	m.projectCursor = slices.IndexFunc(m.filteredProjects(), func(e projectEntry) bool { return e.slug == m.query.taskType })
 	m.projectOffset = 0
 	m.clampProjectCursor()
 }
@@ -140,12 +124,9 @@ func (m Model) handleProjectKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (m Model) projectDialog() string {
 	entries := m.filteredProjects()
 	page := m.projectPageSize()
-	offset := min(m.projectOffset, max(0, len(entries)-page))
+	offset := m.projectOffset
 
 	width := max(24, min(76, m.width*3/4))
-	if m.width <= 0 {
-		width = 76
-	}
 	labelW := max(10, width-8) // room for the cursor gutter and the count
 
 	var b strings.Builder

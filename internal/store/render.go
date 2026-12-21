@@ -30,7 +30,7 @@ func writeMemories(b *strings.Builder, name string, rows []ContextMemory, now ti
 		{"learned", func(m *ContextMemory) string { return m.Learned }},
 		{"snippet", func(m *ContextMemory) string { return m.Snippet }},
 		{"age_days", func(m *ContextMemory) string { return ageDays(m.AuthoredAt, now) }},
-		{"conflicts_with", func(m *ContextMemory) string { return shortIDs(m.ConflictsWith) }},
+		{"conflicts_with", func(m *ContextMemory) string { return ShortIDs(m.ConflictsWith, " ") }},
 	}, func(c column) bool {
 		return !slices.ContainsFunc(rows, func(m ContextMemory) bool { return c.value(&m) != "" })
 	})
@@ -54,12 +54,13 @@ func ageDays(authoredAt int64, now time.Time) string {
 	return strconv.FormatInt(max(0, now.Unix()-authoredAt)/86400, 10)
 }
 
-func shortIDs(ids []string) string {
+// ShortIDs joins the short form of each id with sep.
+func ShortIDs(ids []string, sep string) string {
 	out := make([]string, len(ids))
 	for i, id := range ids {
 		out[i] = ShortID(id)
 	}
-	return strings.Join(out, " ")
+	return strings.Join(out, sep)
 }
 
 // RenderContext encodes a bundle for an agent. Rows with and without a body go
@@ -131,7 +132,7 @@ func RenderSearch(r SearchCompactResponse, allProjects bool, now time.Time) stri
 		}
 		vals = append(vals, m.Kind, m.Title, m.LearnedPreview, ageDays(m.AuthoredAt, now))
 		if conflicts {
-			vals = append(vals, shortIDs(m.ConflictsWith))
+			vals = append(vals, ShortIDs(m.ConflictsWith, " "))
 		}
 		b.WriteString(toon.Row(vals...))
 	}

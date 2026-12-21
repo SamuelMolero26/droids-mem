@@ -103,51 +103,27 @@ const obs = extract((s): Obs => {
     }
   }
   const listText = listRows.join("\n");
-  const countAll = (re: RegExp) => {
-    let n = 0;
-    while (re.exec(listText) !== null) n++;
-    return n;
-  };
+  const found = (where: string, re: RegExp): string[] => where.match(re) ?? [];
+  const metaRows = found(listText, /· task\d+ ·/g);
 
   // Filter chips live on the search row (row 1). While a chip is up, every
   // rendered row must belong to it: a reload paints over stale rows, so only
   // a mismatch persisting across samples counts (the counters' tolerance).
   const chip = /project:([a-z0-9_]+) ×/.exec(text[1] ?? "");
-  let foreign = false;
-  if (running && chip) {
-    const slug = /· (task\d+) ·/g;
-    let m: RegExpExecArray | null;
-    while ((m = slug.exec(listText)) !== null) {
-      if (m[1] !== chip[1]) foreign = true;
-    }
-  }
+  const foreign = metaRows.some((row) => row !== `· ${chip?.[1]} ·`);
   projBad = running && chip && foreign ? projBad + 1 : 0;
 
   // The detail pane follows the cursor; under a project filter it must never
   // show another project's memory (a stale detail after filtering is the
   // list check's blind spot: the list may reload while detailGen lags).
-  let detailForeign = false;
-  if (running && chip) {
-    // The chip's padding follows the slug unless the pane edge cut it short.
-    const slug = /\btask(\d+) /g;
-    let m: RegExpExecArray | null;
-    while ((m = slug.exec(detail)) !== null) {
-      if (`task${m[1]}` !== chip[1]) detailForeign = true;
-    }
-  }
+  // The chip's padding follows the slug unless the pane edge cut it short.
+  const detailForeign = found(detail, /\btask\d+ /g).some((slug) => slug !== `${chip?.[1]} `);
   projDetailBad = running && chip && detailForeign ? projDetailBad + 1 : 0;
 
   // Same invariant for the kind pill: `kind:<k>` means every meta line starts
   // with k. (The seed helpfully varies kind across all four values.)
   const kindChip = /kind:([a-z_]+)/.exec(text[1] ?? "");
-  let kindForeign = false;
-  if (running && kindChip && kindChip[1] !== "all") {
-    const meta = /([a-z_]+) · task\d+ ·/g;
-    let m: RegExpExecArray | null;
-    while ((m = meta.exec(listText)) !== null) {
-      if (m[1] !== kindChip[1]) kindForeign = true;
-    }
-  }
+  const kindForeign = found(listText, /[a-z_]+ · task\d+ ·/g).some((row) => !row.startsWith(`${kindChip?.[1]} `));
   kindBad = running && kindChip && kindChip[1] !== "all" && kindForeign ? kindBad + 1 : 0;
 
   // And for scope, on the list path only: an empty search box shows the
@@ -164,7 +140,7 @@ const obs = extract((s): Obs => {
     scopeWrong =
       scopeChip[1] === "personal"
         ? sharedCount > 0
-        : countAll(/· task\d+ ·/g) > 0 && sharedCount !== countAll(/· task\d+ ·/g);
+        : metaRows.length > 0 && sharedCount !== metaRows.length;
   }
   scopeBad = running && scopeChip && searchEmpty && scopeWrong ? scopeBad + 1 : 0;
 
@@ -182,7 +158,7 @@ const obs = extract((s): Obs => {
     hadChip = chip !== null;
     const settled = searchEmpty && (reloaded || Date.now() - emptySince > 500);
     if (settled && !scopeChip && kindChip?.[1] === "all" && (total ?? 0) > 0) {
-      listBlanks = countAll(/· task\d+ ·/g) === 0 ? listBlanks + 1 : 0;
+      listBlanks = metaRows.length === 0 ? listBlanks + 1 : 0;
     }
   }
 
