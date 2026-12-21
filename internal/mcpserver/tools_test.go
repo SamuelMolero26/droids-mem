@@ -321,11 +321,11 @@ func TestCorpusHandler_ProjectRecapsOpenDirectly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"task_type":"crm_upload","recent_sessions":[{"id":"` + mine + `","title":"crm_upload recap","created_at":100,"origin":"manual"}]}`
+	want := `{"task_type":"crm_upload","recent_sessions":[{"id":"` + store.ShortID(mine) + `","title":"crm_upload recap","created_at":100,"origin":"manual"}]}`
 	if got := okText(t, res); got != want {
 		t.Fatalf("corpus = %s\nwant %s", got, want)
 	}
-	got, err := getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: mine})
+	got, err := getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: store.ShortID(mine)})
 	if err != nil || got.IsError {
 		t.Errorf("recap id does not open with mem_get: %+v, %v", got, err)
 	}

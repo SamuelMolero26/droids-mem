@@ -194,7 +194,7 @@ func writeHookRelevance(w io.Writer, results []store.SearchResult) {
 	var b strings.Builder
 	b.WriteString("Possibly relevant project memories. Open with mem_get if helpful.\n")
 	for _, r := range results {
-		fmt.Fprintf(&b, "- %s [%s] %s%s\n", r.ID, r.Kind, r.Title, conflictNote(r))
+		fmt.Fprintf(&b, "- %s [%s] %s%s\n", store.ShortID(r.ID), r.Kind, r.Title, conflictNote(r))
 	}
 	_, _ = io.WriteString(w, b.String())
 }
@@ -203,7 +203,11 @@ func conflictNote(r store.SearchResult) string {
 	if len(r.ConflictsWith) == 0 {
 		return ""
 	}
-	return " (conflicts with " + strings.Join(r.ConflictsWith, ", ") + ")"
+	ids := make([]string, len(r.ConflictsWith))
+	for i, id := range r.ConflictsWith {
+		ids[i] = store.ShortID(id)
+	}
+	return " (conflicts with " + strings.Join(ids, ", ") + ")"
 }
 
 func emitGraphContext(w io.Writer, event string) {

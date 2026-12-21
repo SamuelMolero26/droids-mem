@@ -168,6 +168,7 @@ same-name repository is refused until the operator runs `droids-mem bind
 
 9 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root).
 
+- Agents see 8-character memory ids (`store.ShortID`, applied to every tool payload in `toolJSONBounded` and to the prompt hook): a full id costs ~33 tokens, a short one ~13. `mem_get`, `mem_judge` and `supersedes` accept both forms and resolve inside the bound project; an ambiguous one is refused, never guessed. Storage, operator CLI output and `prune` keep full ids.
 - `mem_context` mints `session_id` (stateless server — agent stores and reuses it).
 - Tool arguments are validated against each tool's input schema before the handler runs (`WithInputSchemaValidation` + `WithStrictInputSchemaDefault`): unknown keys and fractional integers are rejected as tool errors (`input schema validation failed: ...`); integer fields accept integral encodings (`5`, `5.0`, `5e0`).
 - Auth: `Authorization: Bearer <token>` on every `/mcp` request. Stdio transport (`serve --stdio`) has no port/token — the pipe is private to the spawning host; same tool surface and instructions. Claude Code shows the model only the first 2048 chars of `instructions` (measured), so rules past that never land: keep the numbered core loop in the first 512 chars and the whole string under 2048.

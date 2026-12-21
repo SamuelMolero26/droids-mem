@@ -343,6 +343,7 @@ func toolJSONBounded(v any, maxBytes int) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal response: %w", err)
 	}
+	b = store.ShortenIDs(b)
 	if len(b) > maxBytes {
 		return toolErr(fmt.Errorf("encoded response exceeds %d-byte transport budget", maxBytes)), nil
 	}

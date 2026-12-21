@@ -33,10 +33,10 @@ type ContextTokens struct {
 	Browse   int    `json:"browse"`
 }
 
-// estimateTokens uses the ratio measured on real bundles with Claude Sonnet and
-// Opus: 2.1 to 2.5 bytes per token. IDs and JSON are far denser than prose, so
-// the common bytes/4 rule reports little more than half the real cost.
-func estimateTokens(bytes int) int { return bytes * 10 / 23 }
+// estimateTokens uses the ratio measured on real bundles with Claude Sonnet:
+// 2.3 to 2.6 bytes per token. Structured JSON is far denser than prose, so the
+// common bytes/4 rule reports little more than half the real cost.
+func estimateTokens(bytes int) int { return bytes * 10 / 24 }
 
 type DoctorReport struct {
 	Status      string `json:"status"`
@@ -157,7 +157,7 @@ func (s *Store) contextTokens(ctx context.Context) ([]ContextTokens, error) {
 			if err != nil {
 				return nil, fmt.Errorf("size context for %s: %w", tt.TaskType, err)
 			}
-			sizes[i] = len(b)
+			sizes[i] = len(ShortenIDs(b))
 		}
 		costs = append(costs, ContextTokens{
 			TaskType: tt.TaskType,

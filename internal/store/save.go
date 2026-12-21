@@ -181,6 +181,9 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	if err := s.checkProject(req.TaskType); err != nil {
 		return nil, err
 	}
+	if req.Supersedes, err = s.resolveID(ctx, "supersedes", req.Supersedes); err != nil {
+		return nil, err
+	}
 
 	sessionID := req.SessionID
 	if sessionID == "" {

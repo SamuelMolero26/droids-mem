@@ -344,8 +344,8 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Fatalf("save returned session_id=%v, want %s", first["session_id"], minted)
 	}
 	id, _ := first["id"].(string)
-	if !strings.HasPrefix(id, "mem_") {
-		t.Fatalf("expected memory id with mem_ prefix, got %q", id)
+	if len(id) != 8 {
+		t.Fatalf("expected an 8-character memory id, got %q", id)
 	}
 
 	second := s.callTool(t, sid, "mem_save", args)

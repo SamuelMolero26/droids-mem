@@ -12,6 +12,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `id` that `mem_get` opens. The cross-project counts are gone from this tool,
   and a host without a project gets `project_unbound`. Use
   `mem_search(all_projects=true)` to look across projects.
+- **Memory ids shown to agents are 8 characters.** A default `mem_context` bundle
+  is up to 16% smaller in tokens. Every tool still accepts full ids, and an id
+  that matches two memories is refused with both full ids. Stored ids and CLI
+  output are unchanged.
 - **Cross-project search no longer suggests a refused call.** With
   `all_projects=true`, `mem_search` now says that `mem_get` opens only the bound
   project's results.
