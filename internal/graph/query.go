@@ -106,7 +106,6 @@ type SymbolRequest struct {
 	Depth     int    // 1..maxDepth, default 1
 	To        string // optional path target
 	NoSource  bool   // omit the symbol's source body
-	NoTests   bool   // drop _test.go neighbors from rows (counts still reported)
 	// NoBuild answers from the graph already on disk and never builds or
 	// rebuilds; an unindexed repo is ErrNotFound. Read-only viewers set it.
 	NoBuild bool
@@ -189,6 +188,10 @@ type SymbolResponse struct {
 	// these response-level scalars.
 	CallersInTests      int `json:"callers_in_tests,omitempty"`
 	CallersViaInterface int `json:"callers_via_interface,omitempty"`
+	// TestCallers are the direct callers in _test.go files. They are kept out
+	// of Callers so they cannot use up the cap, unless the queried symbol is
+	// itself in a test file.
+	TestCallers []Neighbor `json:"test_callers,omitempty"`
 	// Carried reports whether the queried symbol's package rode on
 	// carried-forward edges in the most recent build (its package is in the
 	// build's carried_units set) — a partial-index honesty signal distinct
@@ -479,12 +482,18 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 		return resp, nil
 	}
 
+	testsApart := !strings.HasSuffix(info.File, "_test.go")
 	var upTrunc, downTrunc bool
 	var callersTotal int // true depth=1 caller total, from callerSplit
 	if dir == "up" || dir == "both" {
-		resp.Callers, upTrunc, err = bfsNeighbors(ctx, conn, id, "up", depth, info.Package, req.NoTests)
+		resp.Callers, upTrunc, err = bfsNeighbors(ctx, conn, id, "up", depth, info.Package, testsApart)
 		if err != nil {
 			return nil, err
+		}
+		if testsApart {
+			if resp.TestCallers, err = testCallers(ctx, conn, id); err != nil {
+				return nil, err
+			}
 		}
 		callersTotal, resp.CallersInTests, resp.CallersViaInterface, err = callerSplit(ctx, conn, id)
 		if err != nil {
@@ -499,7 +508,7 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 		}
 	}
 	if dir == "down" || dir == "both" {
-		resp.Callees, downTrunc, err = bfsNeighbors(ctx, conn, id, "down", depth, info.Package, req.NoTests)
+		resp.Callees, downTrunc, err = bfsNeighbors(ctx, conn, id, "down", depth, info.Package, false)
 		if err != nil {
 			return nil, err
 		}
@@ -510,7 +519,7 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 	// so callerSplit counted exactly the same distinct callers.
 	if upTrunc && depth == 1 {
 		resp.CallersTotal = callersTotal
-		if req.NoTests {
+		if testsApart {
 			resp.CallersTotal -= resp.CallersInTests // rows exclude tests; keep the total comparable
 		}
 	}
@@ -550,6 +559,17 @@ func callerSplit(ctx context.Context, conn *sql.DB, id int64) (total, inTests, v
 		FROM edges e JOIN symbols s ON s.id = e.caller
 		WHERE e.callee = ?`, id).Scan(&total, &inTests, &viaInterface)
 	return total, inTests, viaInterface, err
+}
+
+// testCallers lists id's direct callers in _test.go files.
+func testCallers(ctx context.Context, conn *sql.DB, id int64) ([]Neighbor, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT DISTINCT s.qname, s.kind, s.signature, s.file, s.line
+		FROM edges e JOIN symbols s ON s.id = e.caller
+		WHERE e.callee = ? AND `+testFileOf("s")+` ORDER BY s.file, s.qname`, id) // #nosec G202 -- fixed predicate
+	if err != nil {
+		return nil, err
+	}
+	return scanNeighbors(rows)
 }
 
 // findSymbol resolves a name to symbol stubs: exact qname first, then short
@@ -742,20 +762,15 @@ func bfsNeighbors(ctx context.Context, conn *sql.DB, start int64, dir string, de
 func neighborLevel(ctx context.Context, conn *sql.DB, from, to string, frontier []int64, seen map[int64]bool,
 	out *[]Neighbor, depth int, startPkg string, noTests bool) (next []int64, truncated bool, err error) {
 
-	// ORDER BY is_test first: a same-package _test.go caller must NOT outrank a
-	// cross-package production caller, or the cap can show zero production
-	// callers and an agent wrongly concludes a signature change is test-only.
-	// (s.package != ?) then puts same-package neighbors first within each
-	// is_test group (0 < 1), so the cap keeps the closest, then qname. The
-	// escaped LIKE avoids misclassifying a literal underscore (e.g.
-	// "helpertest.go") as a wildcard match. The startPkg arg trails the
-	// frontier IN placeholders — positional order must match (issue #49).
-	// noTests filters at the row source so the cap is spent on production
-	// neighbors only; its arg sits between the IN list and startPkg.
+	// Same-package neighbors sort first so the cap keeps the closest (issue
+	// #49), then qname. noTests filters at the row source, so the cap is spent
+	// on production neighbors only: an agent shown just tests would wrongly
+	// conclude that a signature change is test-only. Args follow placeholder
+	// order: the frontier, noTests, startPkg.
 	rows, err := conn.QueryContext(ctx, fmt.Sprintf(`SELECT DISTINCT s.id, s.qname, s.kind, s.signature, s.file, s.line
 		FROM edges e JOIN symbols s ON s.id = e.%s
 		WHERE e.%s IN (%s) AND (NOT ? OR NOT %s)
-		ORDER BY (%[4]s), (s.package != ?), s.qname`, to, from, placeholders(len(frontier)), testFileOf("s")),
+		ORDER BY (s.package != ?), s.qname`, to, from, placeholders(len(frontier)), testFileOf("s")),
 		append(idArgs(frontier), noTests, startPkg)...)
 	if err != nil {
 		return nil, false, err

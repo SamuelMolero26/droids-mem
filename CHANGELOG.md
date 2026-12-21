@@ -12,6 +12,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `id` that `mem_get` opens. The cross-project counts are gone from this tool,
   and a host without a project gets `project_unbound`. Use
   `mem_search(all_projects=true)` to look across projects.
+- **`graph_symbol` no longer lets tests hide production callers.** Test functions
+  used to fill the 50-row cap: a `direction=up depth=3` query on a well-tested
+  function could show 5 of its 36 production callers. Test callers are now
+  reported on one line, by name or by count per file. The `no_tests` option is
+  gone from the MCP tool, and `--no-tests` has no effect.
 - **`mem_context` and `mem_search` answer agents in compact tables.** Field names
   appear once per table instead of on every row, and age is `age_days` instead of
   a unix time. With the shorter ids, a default bundle costs 26-39% fewer tokens

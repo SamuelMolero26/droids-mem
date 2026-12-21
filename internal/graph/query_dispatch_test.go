@@ -131,32 +131,25 @@ func TestCapInvariance_SplitsAndTotalsIndependentOfCap(t *testing.T) {
 	}
 }
 
-// TestSymbol_NoTests: test-file callers leave the rows but stay in the
-// callers_in_tests count; production callers are untouched.
-func TestSymbol_NoTests(t *testing.T) {
+// Test callers never take a production caller's place under the cap: they are
+// reported apart, by name and file. A test helper's callers stay rows.
+func TestSymbol_TestCallersReportedApart(t *testing.T) {
 	m, repo := testManagerAt(t, "testdata/pkgtest")
-	ctx := context.Background()
-
-	full, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "pkgtest.Real", Direction: "up"})
-	if err != nil {
-		t.Fatalf("Symbol: %v", err)
-	}
-	got, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "pkgtest.Real", Direction: "up", NoTests: true})
-	if err != nil {
-		t.Fatalf("Symbol NoTests: %v", err)
-	}
-	if len(full.Callers) != 2 || full.CallersInTests != 2 {
-		t.Fatalf("precondition: Real callers = %d (in tests %d), want 2/2", len(full.Callers), full.CallersInTests)
-	}
-	if len(got.Callers) != 0 || got.CallersInTests != 2 {
-		t.Errorf("NoTests callers = %d, in_tests = %d, want 0 rows and count 2", len(got.Callers), got.CallersInTests)
+	up := func(symbol string) *SymbolResponse {
+		t.Helper()
+		r, err := m.Symbol(t.Context(), SymbolRequest{Repo: repo, Symbol: symbol, Direction: "up", Depth: 3})
+		if err != nil {
+			t.Fatalf("Symbol %s: %v", symbol, err)
+		}
+		return r
 	}
 
-	prod, err := m.Symbol(ctx, SymbolRequest{Repo: repo, Symbol: "pkgtest.helper", Direction: "up", NoTests: true})
-	if err != nil {
-		t.Fatalf("Symbol helper: %v", err)
+	covered := up("pkgtest.Real")
+	if len(covered.Callers) != 0 || covered.CallersInTests != 2 || len(covered.TestCallers) != 2 {
+		t.Errorf("Real = %d rows, in_tests %d, test callers %+v; want 0, 2, 2", len(covered.Callers), covered.CallersInTests, covered.TestCallers)
 	}
-	if len(prod.Callers) != 1 || prod.Callers[0].QName != "pkgtest.Real" {
-		t.Errorf("production caller dropped by NoTests: %+v", prod.Callers)
+	helper := up("pkgtest.helper")
+	if len(helper.Callers) != 1 || helper.Callers[0].QName != "pkgtest.Real" {
+		t.Errorf("helper callers = %+v, want only pkgtest.Real", helper.Callers)
 	}
 }

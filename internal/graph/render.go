@@ -53,7 +53,7 @@ func RenderSymbol(r *SymbolResponse) string {
 	// Caller-fidelity splits (issue #48/#49, decision 7a/2 amended): response-
 	// level only — no per-row test/dispatch field exists on Neighbor.
 	if r.CallersInTests > 0 {
-		fmt.Fprintf(&b, "callers_in_tests: %d\n", r.CallersInTests)
+		fmt.Fprintf(&b, "callers_in_tests: %d%s\n", r.CallersInTests, testFiles(r.TestCallers))
 	}
 	if r.CallersViaInterface > 0 {
 		fmt.Fprintf(&b, "callers_via_interface: %d\n", r.CallersViaInterface)
@@ -260,6 +260,34 @@ func rowLoc(file string, line int, changed bool) string {
 		return loc(file, line) + " (changed)"
 	}
 	return loc(file, line)
+}
+
+func shortName(qname string) string { return qname[strings.LastIndexAny(qname, ".:")+1:] }
+
+// maxNamedTests is how many test callers are named; more are counted per file.
+const maxNamedTests = 10
+
+// testFiles groups test callers by file, which is what a caller edits or runs.
+func testFiles(tests []Neighbor) string {
+	if len(tests) == 0 {
+		return ""
+	}
+	var files []string
+	names := map[string][]string{}
+	for _, t := range tests {
+		if _, ok := names[t.File]; !ok {
+			files = append(files, t.File)
+		}
+		names[t.File] = append(names[t.File], shortName(t.QName))
+	}
+	for i, f := range files {
+		if len(tests) <= maxNamedTests {
+			files[i] = f + " " + strings.Join(names[f], " ")
+		} else {
+			files[i] = f + " " + strconv.Itoa(len(names[f]))
+		}
+	}
+	return " (" + strings.Join(files, ", ") + ")"
 }
 
 // fenceTag names the code-fence language for a symbol's source file, reusing
