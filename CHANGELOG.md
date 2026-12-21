@@ -116,6 +116,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tuning.jsonl` in the state dir is left untouched.
 
 ### Fixed
+- **A blank filter no longer means "everything".** `prune --kind <kind>
+  --task-type "$UNSET" --apply` deleted that kind from every project. `prune`,
+  `list` and `search` now refuse a blank `--task-type`, `--kind` or `--id` with
+  exit code 2. Omit the flag to leave the filter off.
+- **`list --task-type` accepts any casing or padding of a project name.** It
+  matched only the stored lowercase form, so `AuditRepo` listed nothing.
+- **The CLI's `task_type_hint` breaks ties by age.** When `my-repo` and `my_repo`
+  held the same number of memories, the hint always favored the hyphen, even
+  when the other spelling came first. It now points at the older one.
 - **A force-save can no longer overwrite another project's matching
   fingerprint.** Schema v11 scopes uniqueness to project and kind without
   changing existing memories. Upgrade all writers before sharing the upgraded

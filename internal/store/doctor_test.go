@@ -186,6 +186,28 @@ func TestGetRow_ProjectsAuthoredAt(t *testing.T) {
 	}
 }
 
+// Save stores task_type trimmed and lowercased, so the list filter must accept
+// the caller's own spelling. A separator variant stays a different project.
+func TestList_FilterByTaskType_NormalizesSpelling(t *testing.T) {
+	s := newTestStore(t)
+	saved, err := s.Save(t.Context(), ttReq("  AuditRepo  ", "Alpha lesson about caching", "cache the fetcher"))
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if _, err := s.Save(t.Context(), ttReq("audit-repo", "Bravo lesson on retries", "backoff exponentially")); err != nil {
+		t.Fatalf("save other project: %v", err)
+	}
+	for _, tt := range []string{"auditrepo", "AuditRepo", "  auditrepo  "} {
+		resp, err := s.List(t.Context(), store.ListRequest{TaskType: tt})
+		if err != nil {
+			t.Fatalf("List(%q): %v", tt, err)
+		}
+		if resp.Total != 1 || len(resp.Memories) != 1 || resp.Memories[0].ID != saved.ID {
+			t.Errorf("List(%q) = %d rows (total %d), want only %s", tt, len(resp.Memories), resp.Total, saved.ID)
+		}
+	}
+}
+
 func TestList_ProjectsAuthoredAt(t *testing.T) {
 	s, conn := newTestStoreWithConn(t)
 	resp, err := s.Save(context.Background(), validReq())

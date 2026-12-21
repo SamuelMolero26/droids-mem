@@ -20,6 +20,7 @@ func newListCmd(a *app) *cobra.Command {
 		Example: `  droids-mem list
   droids-mem list --task-type crm_upload
   droids-mem list --kind error_resolution --limit 10`,
+		PreRunE: rejectBlankFilters,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := a.store()
 			if err != nil {

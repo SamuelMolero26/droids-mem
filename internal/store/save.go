@@ -400,12 +400,13 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 // separator or case (droids_mem vs droids-mem) — the silent fragmentation that
 // splits one project's memories across slugs. Empty when want is already
 // canonical or genuinely new. When several existing slugs collide, it points at
-// the one with the most memories (the established spelling).
+// the one with the most memories (the established spelling); on a tie, the one
+// whose first memory is older (ids sort by creation time).
 // ponytail: full GROUP BY scan per insert; memories is small, so cheap. Add an
 // index or cache only if a large corpus makes it measurably slow.
 func nearMissTaskType(ctx context.Context, conn *sql.Conn, want string) (string, error) {
 	rows, err := conn.QueryContext(ctx,
-		`SELECT task_type, COUNT(*) c FROM memories GROUP BY task_type ORDER BY c DESC`)
+		`SELECT task_type, COUNT(*) c FROM memories GROUP BY task_type ORDER BY c DESC, MIN(id)`)
 	if err != nil {
 		return "", err
 	}
@@ -418,7 +419,7 @@ func nearMissTaskType(ctx context.Context, conn *sql.Conn, want string) (string,
 		if err := rows.Scan(&tt, &c); err != nil {
 			return "", err
 		}
-		// Rows are count-desc: reaching want first means it is the established
+		// Rows are established-first: reaching want first means it is the established
 		// spelling, so any colliding slug below it is the stray, not the target.
 		if tt == want {
 			break

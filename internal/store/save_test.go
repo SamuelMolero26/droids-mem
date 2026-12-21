@@ -290,6 +290,33 @@ func TestSave_TaskTypeHint_DominantSlugNoHint(t *testing.T) {
 	}
 }
 
+// With equal counts the older spelling is the established one, whichever
+// separator it uses, so the two spellings never point at each other.
+func TestSave_TaskTypeHint_TiePointsAtOlderSlug(t *testing.T) {
+	for _, tc := range []struct{ older, newer string }{
+		{"stable-repo", "stable_repo"},
+		{"stable_repo", "stable-repo"},
+	} {
+		t.Run(tc.older, func(t *testing.T) {
+			s := newTestStore(t)
+			for _, step := range []struct{ taskType, title, learned, wantHint string }{
+				{tc.older, "Alpha lesson about caching", "cache the fetcher", ""},
+				{tc.newer, "Bravo lesson on retries", "backoff exponentially", tc.older}, // 1-1
+				{tc.newer, "Charlie lesson on indexes", "add composite index", ""},       // 1-2
+				{tc.older, "Delta lesson on locks", "prefer per-account locks", ""},      // 2-2
+			} {
+				resp, err := s.Save(t.Context(), ttReq(step.taskType, step.title, step.learned))
+				if err != nil {
+					t.Fatalf("save %q: %v", step.title, err)
+				}
+				if resp.TaskTypeHint != step.wantHint {
+					t.Errorf("save %q under %s: hint = %q, want %q", step.title, step.taskType, resp.TaskTypeHint, step.wantHint)
+				}
+			}
+		})
+	}
+}
+
 func TestSave_TaskTypeHint_NewProjectNoHint(t *testing.T) {
 	s := newTestStore(t)
 	ctx := context.Background()
