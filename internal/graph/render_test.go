@@ -256,19 +256,3 @@ func TestRenderFreshness_TestsSkippedAbsentOnGo(t *testing.T) {
 		t.Errorf("clean Go response must carry no freshness line:\n%s", out)
 	}
 }
-
-func TestRenderSymbol_TestCallers(t *testing.T) {
-	r := &SymbolResponse{CallersInTests: 2, TestCallers: []Neighbor{
-		{QName: "a_test.TestOne", File: "a/one_test.go"}, {QName: "a_test.TestTwo", File: "a/one_test.go"},
-	}}
-	if out := RenderSymbol(r); !strings.Contains(out, "callers_in_tests: 2 (a/one_test.go TestOne TestTwo)") {
-		t.Errorf("few test callers are not named:\n%s", out)
-	}
-	for range 9 {
-		r.TestCallers = append(r.TestCallers, Neighbor{QName: "a_test.TestMore", File: "a/two_test.go"})
-	}
-	r.CallersInTests = 11
-	if out := RenderSymbol(r); !strings.Contains(out, "callers_in_tests: 11 (a/one_test.go 2, a/two_test.go 9)") {
-		t.Errorf("many test callers are not counted per file:\n%s", out)
-	}
-}

@@ -482,18 +482,12 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 		return resp, nil
 	}
 
-	testsApart := !strings.HasSuffix(info.File, "_test.go")
 	var upTrunc, downTrunc bool
 	var callersTotal int // true depth=1 caller total, from callerSplit
 	if dir == "up" || dir == "both" {
-		resp.Callers, upTrunc, err = bfsNeighbors(ctx, conn, id, "up", depth, info.Package, testsApart)
+		resp.Callers, resp.TestCallers, upTrunc, err = callers(ctx, conn, id, depth, info.Package, info.File)
 		if err != nil {
 			return nil, err
-		}
-		if testsApart {
-			if resp.TestCallers, err = testCallers(ctx, conn, id); err != nil {
-				return nil, err
-			}
 		}
 		callersTotal, resp.CallersInTests, resp.CallersViaInterface, err = callerSplit(ctx, conn, id)
 		if err != nil {
@@ -518,10 +512,8 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 	// The caller total is already in hand: upTrunc implies the up branch ran,
 	// so callerSplit counted exactly the same distinct callers.
 	if upTrunc && depth == 1 {
-		resp.CallersTotal = callersTotal
-		if testsApart {
-			resp.CallersTotal -= resp.CallersInTests // rows exclude tests; keep the total comparable
-		}
+		// TestCallers are not rows; keep the total comparable with the list.
+		resp.CallersTotal = callersTotal - len(resp.TestCallers)
 	}
 	if downTrunc && depth == 1 {
 		if resp.CalleesTotal, err = calleeCount(ctx, conn, id); err != nil {
@@ -559,6 +551,19 @@ func callerSplit(ctx context.Context, conn *sql.DB, id int64) (total, inTests, v
 		FROM edges e JOIN symbols s ON s.id = e.caller
 		WHERE e.callee = ?`, id).Scan(&total, &inTests, &viaInterface)
 	return total, inTests, viaInterface, err
+}
+
+// callers returns the caller rows of the symbol in file, and its direct test
+// callers apart so they cannot use up the cap. A symbol in a test file keeps its
+// test callers as rows. The policy is specified and proved in
+// formal/lean/CallerWalk.lean; change both together.
+func callers(ctx context.Context, conn *sql.DB, id int64, depth int, pkg, file string) (rows, tests []Neighbor, truncated bool, err error) {
+	apart := !strings.HasSuffix(file, "_test.go")
+	rows, truncated, err = bfsNeighbors(ctx, conn, id, "up", depth, pkg, apart)
+	if err == nil && apart {
+		tests, err = testCallers(ctx, conn, id)
+	}
+	return rows, tests, truncated, err
 }
 
 // testCallers lists id's direct callers in _test.go files.
@@ -647,8 +652,9 @@ func ftsQuery(s string) string {
 	return strings.Join(terms, " OR ")
 }
 
-// transitiveCallers counts distinct symbols that transitively call id (up-
-// closure), cycle-safe (UNION dedupes), and bounded by blastCap so a hot
+// transitiveCallers counts distinct other symbols that transitively call id
+// (up-closure; in a cycle id reaches itself and is not counted), cycle-safe
+// (UNION dedupes), and bounded by blastCap so a hot
 // symbol on a big graph can't churn — the outer LIMIT stops the lazy CTE early.
 func transitiveCallers(ctx context.Context, conn *sql.DB, id int64) (int, error) {
 	var n int
@@ -658,7 +664,7 @@ func transitiveCallers(ctx context.Context, conn *sql.DB, id int64) (int, error)
 			UNION
 			SELECT e.caller FROM edges e JOIN up ON e.callee = up.sym
 		)
-		SELECT COUNT(*) FROM (SELECT sym FROM up LIMIT ?)`, id, blastCap).Scan(&n)
+		SELECT COUNT(*) FROM (SELECT sym FROM up WHERE sym <> ? LIMIT ?)`, id, id, blastCap).Scan(&n)
 	return n, err
 }
 

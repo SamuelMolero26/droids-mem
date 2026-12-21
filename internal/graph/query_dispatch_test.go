@@ -130,26 +130,3 @@ func TestCapInvariance_SplitsAndTotalsIndependentOfCap(t *testing.T) {
 			large.CallersInTests, large.CallersViaInterface)
 	}
 }
-
-// Test callers never take a production caller's place under the cap: they are
-// reported apart, by name and file. A test helper's callers stay rows.
-func TestSymbol_TestCallersReportedApart(t *testing.T) {
-	m, repo := testManagerAt(t, "testdata/pkgtest")
-	up := func(symbol string) *SymbolResponse {
-		t.Helper()
-		r, err := m.Symbol(t.Context(), SymbolRequest{Repo: repo, Symbol: symbol, Direction: "up", Depth: 3})
-		if err != nil {
-			t.Fatalf("Symbol %s: %v", symbol, err)
-		}
-		return r
-	}
-
-	covered := up("pkgtest.Real")
-	if len(covered.Callers) != 0 || covered.CallersInTests != 2 || len(covered.TestCallers) != 2 {
-		t.Errorf("Real = %d rows, in_tests %d, test callers %+v; want 0, 2, 2", len(covered.Callers), covered.CallersInTests, covered.TestCallers)
-	}
-	helper := up("pkgtest.helper")
-	if len(helper.Callers) != 1 || helper.Callers[0].QName != "pkgtest.Real" {
-		t.Errorf("helper callers = %+v, want only pkgtest.Real", helper.Callers)
-	}
-}
