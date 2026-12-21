@@ -161,7 +161,7 @@ func searchToolDef() mcp.Tool {
 			mcp.DefaultNumber(5), mcp.Min(1), mcp.Max(20),
 		),
 		mcp.WithBoolean("all_projects",
-			mcp.Description("Search every project.")),
+			mcp.Description("Search every project; mem_get opens only the bound one's results.")),
 	)
 }
 
@@ -177,7 +177,11 @@ func searchHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, s
 		if err != nil {
 			return toolErr(err), nil
 		}
-		return toolJSON(store.ToCompactSearchResponse(resp, "Call mem_get with a result id to read the full body"))
+		help := "Call mem_get with a result id to read the full body"
+		if a.AllProjects {
+			help = "mem_get opens only the bound project's results"
+		}
+		return toolJSON(store.ToCompactSearchResponse(resp, help))
 	}
 }
 
@@ -275,7 +279,7 @@ func getHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, getA
 			return toolErr(err), nil
 		}
 		if m == nil {
-			return mcp.NewToolResultError(fmt.Sprintf("memory %q not found", a.ID)), nil
+			return mcp.NewToolResultError(fmt.Sprintf("memory %q not found in the bound project", a.ID)), nil
 		}
 		// Telemetry and dedupe internals cost tokens and inform nothing.
 		m.Fingerprint, m.SessionID, m.CreatedAt, m.UpdatedAt, m.ExpandCount, m.LastExpandedAt = "", "", 0, 0, 0, 0

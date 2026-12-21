@@ -8,6 +8,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **Cross-project search no longer suggests a refused call.** With
+  `all_projects=true`, `mem_search` now says that `mem_get` opens only the bound
+  project's results.
 - **Existing memories open by default after the project-isolation upgrade.** The
   first Git checkout with a project's name claims it, whether or not it already
   has memories. A second repository with the same name is refused; the new

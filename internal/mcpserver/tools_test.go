@@ -258,3 +258,38 @@ func TestCorpusHandler_IncludesManualSummariesNewerThanAutos(t *testing.T) {
 		t.Errorf("recent_sessions not newest-first: %d then %d", first.CreatedAt, second.CreatedAt)
 	}
 }
+
+// Cross-project search is discovery only: mem_get refuses other projects' ids,
+// so neither the hint nor the refusal may send the agent into a dead end.
+func TestCrossProjectSearch_HintMatchesGetAccess(t *testing.T) {
+	op := newTestStore(t)
+	ctx := t.Context()
+	foreign, err := op.Save(ctx, store.SaveRequest{
+		TaskType: "kyoto-trip", Kind: "task_pattern",
+		Title: "Ryokan booking", What: "booked", Learned: "reserve the tea ceremony early",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := op.ForProject("billing")
+
+	res, err := searchHandler(st)(ctx, mcp.CallToolRequest{}, searchArgs{Query: "ryokan", AllProjects: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp store.SearchCompactResponse
+	if err := json.Unmarshal([]byte(okText(t, res)), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Results) != 1 || len(resp.Help) != 1 || !strings.Contains(resp.Help[0], "only the bound project") {
+		t.Fatalf("cross-project search = %+v, want a hint limiting mem_get to the bound project", resp)
+	}
+
+	res, err = getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: foreign.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(errText(t, res), "not found in the bound project") {
+		t.Fatalf("foreign get = %+v, want a refusal naming the bound project", res)
+	}
+}
