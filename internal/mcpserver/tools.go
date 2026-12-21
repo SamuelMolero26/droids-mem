@@ -305,16 +305,13 @@ type RecentSessionStub struct {
 }
 
 type corpusResponse struct {
-	TaskTypes      []store.TaskTypeCount `json:"task_types"`
-	ByKind         map[string]int        `json:"by_kind"`
-	Total          int                   `json:"total"`
-	RecentSessions []RecentSessionStub   `json:"recent_sessions,omitempty"`
-	Help           []string              `json:"help,omitempty"`
+	TaskType       string              `json:"task_type"`
+	RecentSessions []RecentSessionStub `json:"recent_sessions"`
 }
 
 func corpusToolDef() mcp.Tool {
 	return mcp.NewTool("mem_corpus",
-		mcp.WithDescription("Counts by task_type and kind, plus this project's recent sessions; mem_get an id. Only if unsure of the task_type."),
+		mcp.WithDescription("List this project's recent sessions; mem_get an id to read one. mem_context already returns the latest."),
 		mcp.WithInteger("limit",
 			mcp.Description("Default 5, max 20."),
 			mcp.DefaultNumber(5), mcp.Min(1), mcp.Max(20),
@@ -332,30 +329,9 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 			limit = 20
 		}
 
-		// Gather corpus data from multiple store methods.
-		counts, err := st.Counts(ctx)
-		if err != nil {
-			return toolErr(err), nil
-		}
-
-		types, err := st.ListTaskTypes(ctx)
-		if err != nil {
-			return toolErr(err), nil
-		}
-
-		// Without a bound project the counts still help; the recaps cannot be
-		// listed, so say why instead of returning none.
-		var help []string
 		sessions, err := st.RecentSummaries(ctx, limit)
-		if ve, ok := errors.AsType[*store.ValidationError](err); ok {
-			sessions, help = &store.RecentSessionsResponse{}, []string{"recent_sessions needs a bound project: " + ve.Suggestion}
-		} else if err != nil {
+		if err != nil {
 			return toolErr(err), nil
-		}
-
-		// recent_sessions already carries the titles.
-		for i := range types {
-			types[i].LatestSession = ""
 		}
 
 		stubs := make([]RecentSessionStub, 0, len(sessions.Sessions))
@@ -363,14 +339,7 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 			stubs = append(stubs, RecentSessionStub{ID: s.ID, Title: s.Title, CreatedAt: s.CreatedAt, Origin: s.Origin})
 		}
 
-		resp := corpusResponse{
-			TaskTypes:      types,
-			ByKind:         counts.ByKind,
-			Total:          counts.Total,
-			RecentSessions: stubs,
-			Help:           help,
-		}
-		return toolJSON(resp)
+		return toolJSON(corpusResponse{TaskType: st.Project(), RecentSessions: stubs})
 	}
 }
 

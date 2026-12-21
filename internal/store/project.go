@@ -117,6 +117,14 @@ func (s *Store) ForProject(name string) *Store {
 	return &Store{db: s.db, project: &project}
 }
 
+// Project names the bound project, or "" for an operator or unbound store.
+func (s *Store) Project() string {
+	if s.project == nil {
+		return ""
+	}
+	return *s.project
+}
+
 func (s *Store) checkProject(taskType string) error {
 	if s.project == nil || (*s.project != "" && *s.project == taskType) {
 		return nil

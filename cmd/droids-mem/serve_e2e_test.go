@@ -371,9 +371,8 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Errorf("blank title: isError=%t, body=%s; want retryable validation_error on title with message %q", isErr, text, "required")
 	}
 
-	corpus := s.callTool(t, sid, "mem_corpus", map[string]any{})
-	if corpus["total"] != float64(1) {
-		t.Errorf("corpus after rejected save = %v, want exactly the one saved memory", corpus)
+	if got := countMemories(t, s, sid, "rejected input persist smoke"); got != 1 {
+		t.Errorf("memories after rejected save = %v, want exactly the one saved", got)
 	}
 
 	search := s.callTool(t, sid, "mem_search", map[string]any{"query": "smoke", "task_type": "smoke"})
@@ -394,6 +393,17 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 	if _, ok := got["help"]; ok {
 		t.Errorf("get unexpectedly includes help: %v", got)
 	}
+}
+
+// countMemories counts matches in every project, so a write that landed in the
+// wrong one is seen too.
+func countMemories(t *testing.T, s *server, sid, query string) int {
+	t.Helper()
+	total, ok := s.callTool(t, sid, "mem_search", map[string]any{"query": query, "all_projects": true})["total"].(float64)
+	if !ok {
+		t.Fatal("mem_search returned no total")
+	}
+	return int(total)
 }
 
 func TestServeE2E_JudgeRelatedLessons(t *testing.T) {
@@ -420,8 +430,8 @@ func TestServeE2E_JudgeRelatedLessons(t *testing.T) {
 	if got := s.callTool(t, sid, "mem_judge", args); got["state"] != "retired" || got["retired"] != old {
 		t.Fatalf("confirmed supersedes = %v, want retired %v", got, old)
 	}
-	if total := s.callTool(t, sid, "mem_corpus", map[string]any{})["total"]; total != float64(1) {
-		t.Errorf("corpus total = %v, want 1", total)
+	if got := countMemories(t, s, sid, "tabs spaces"); got != 1 {
+		t.Errorf("memories after supersedes = %v, want 1", got)
 	}
 }
 
@@ -439,8 +449,8 @@ func TestServeE2E_ProjectBinding(t *testing.T) {
 					t.Fatalf("untrusted project write: %s", text)
 				}
 			}
-			if total := s.callTool(t, s.initSession(t), "mem_corpus", map[string]any{})["total"]; total != float64(0) {
-				t.Fatalf("rejected writes persisted: %v", total)
+			if got := countMemories(t, s, s.initSession(t), "postgres policy"); got != 0 {
+				t.Fatalf("rejected writes persisted: %v", got)
 			}
 		})
 	}

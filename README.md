@@ -100,8 +100,8 @@ DROIDS_MEM_PROJECT=billing droids-mem serve --stdio
 For HTTP, set `DROIDS_MEM_PROJECT` on the daemon. All clients of that daemon
 share its project; use separate stdio processes for different workspaces.
 Without a binding, scoped operations fail and the prompt hook stays silent.
-`mem_corpus` and `mem_search(all_projects=true)` still allow explicit,
-read-only discovery. Neither switches projects or grants `mem_get` access.
+`mem_search(all_projects=true)` still allows explicit, read-only discovery. It
+does not switch projects or grant `mem_get` access.
 CLI and TUI operator commands retain their existing project selection.
 
 ## MCP Tools
@@ -112,7 +112,7 @@ CLI and TUI operator commands retain their existing project selection.
 | `mem_search` | Search memories with BM25 and token-overlap ranking |
 | `mem_context` | Load a two-tier context bundle and mint a session ID |
 | `mem_get` | Fetch one complete memory by ID |
-| `mem_corpus` | Summarize task types, memory kinds, and recent sessions |
+| `mem_corpus` | List the project's recent sessions, each opened with `mem_get` |
 | `mem_judge` | Record whether two related lessons agree, conflict, or one replaces the other |
 | `graph_symbol` | Return one symbol's source, callers, callees, and blast size |
 | `graph_package` | List exported signatures for a package or directory; use `.` for a bounded repository overview |

@@ -203,7 +203,7 @@ func TestCorpusHandler_IncludesManualSummariesNewerThanAutos(t *testing.T) {
 	ctx := context.Background()
 
 	auto, err := st.Save(ctx, store.SaveRequest{
-		TaskType: "claude_session", Kind: "session_summary",
+		TaskType: "crm_upload", Kind: "session_summary",
 		Title: "Auto nightly session recap", What: "flushed session context",
 		Learned: "checkpoint pipeline state for the next run alpha",
 		Origin:  "auto",
@@ -236,7 +236,7 @@ func TestCorpusHandler_IncludesManualSummariesNewerThanAutos(t *testing.T) {
 		}
 	}
 
-	res, err := corpusHandler(st)(ctx, mcp.CallToolRequest{}, corpusArgs{})
+	res, err := corpusHandler(st.ForProject("crm_upload"))(ctx, mcp.CallToolRequest{}, corpusArgs{})
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
@@ -294,25 +294,12 @@ func TestCrossProjectSearch_HintMatchesGetAccess(t *testing.T) {
 	}
 }
 
-// A host-bound store must list only its own project's recaps, filtered before
-// the limit (a newer foreign recap must not displace limit=1), and each recap
-// must carry the id that opens it with one mem_get. The project list stays
-// complete: it is the documented way to discover other projects.
+// mem_corpus is the bound project's session list and nothing else: filtered
+// before the limit (a newer foreign recap must not displace limit=1), each id
+// opens with one mem_get, and an unbound host is refused.
 func TestCorpusHandler_ProjectRecapsOpenDirectly(t *testing.T) {
 	op := newTestStore(t)
 	ctx := t.Context()
-	corpus := func(project string) corpusResponse {
-		t.Helper()
-		res, err := corpusHandler(op.ForProject(project))(ctx, mcp.CallToolRequest{}, corpusArgs{Limit: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var resp corpusResponse
-		if err := json.Unmarshal([]byte(okText(t, res)), &resp); err != nil {
-			t.Fatal(err)
-		}
-		return resp
-	}
 	recap := func(project, learned string, ts int64) string {
 		t.Helper()
 		m, err := op.Save(ctx, store.SaveRequest{
@@ -328,23 +315,34 @@ func TestCorpusHandler_ProjectRecapsOpenDirectly(t *testing.T) {
 	}
 	mine := recap("crm_upload", "cap uploads at 200 rows", 100)
 	recap("kyoto-trip", "reserve the tea ceremony", 200)
+	st := op.ForProject("crm_upload")
 
-	bound := corpus("crm_upload")
-	if len(bound.RecentSessions) != 1 || bound.RecentSessions[0].ID != mine {
-		t.Fatalf("recent_sessions = %+v, want only %s", bound.RecentSessions, mine)
+	res, err := corpusHandler(st)(ctx, mcp.CallToolRequest{}, corpusArgs{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(bound.TaskTypes) != 2 || bound.Total != 2 || len(bound.Help) != 0 {
-		t.Errorf("corpus = %+v, want both projects counted and no help", bound)
+	want := `{"task_type":"crm_upload","recent_sessions":[{"id":"` + mine + `","title":"crm_upload recap","created_at":100,"origin":"manual"}]}`
+	if got := okText(t, res); got != want {
+		t.Fatalf("corpus = %s\nwant %s", got, want)
 	}
-	got, err := getHandler(op.ForProject("crm_upload"))(ctx, mcp.CallToolRequest{}, getArgs{ID: mine})
+	got, err := getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: mine})
 	if err != nil || got.IsError {
 		t.Errorf("recap id does not open with mem_get: %+v, %v", got, err)
 	}
 
-	// Silence would read as "no sessions yet", so an unbound reply says why.
-	unbound := corpus("")
-	if len(unbound.RecentSessions) != 0 || len(unbound.TaskTypes) != 2 ||
-		len(unbound.Help) != 1 || !strings.Contains(unbound.Help[0], "DROIDS_MEM_PROJECT") {
-		t.Errorf("unbound corpus = %+v, want the project list plus how to bind", unbound)
+	res, err = corpusHandler(op.ForProject("empty"))(ctx, mcp.CallToolRequest{}, corpusArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := okText(t, res); got != `{"task_type":"empty","recent_sessions":[]}` {
+		t.Errorf("project without sessions = %s, want an explicit empty list", got)
+	}
+
+	res, err = corpusHandler(op.ForProject(""))(ctx, mcp.CallToolRequest{}, corpusArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(errText(t, res), "project_unbound") {
+		t.Errorf("unbound corpus = %+v, want project_unbound", res)
 	}
 }
