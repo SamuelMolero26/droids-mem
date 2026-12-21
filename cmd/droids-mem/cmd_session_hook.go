@@ -203,11 +203,7 @@ func conflictNote(r store.SearchResult) string {
 	if len(r.ConflictsWith) == 0 {
 		return ""
 	}
-	ids := make([]string, len(r.ConflictsWith))
-	for i, id := range r.ConflictsWith {
-		ids[i] = store.ShortID(id)
-	}
-	return " (conflicts with " + strings.Join(ids, ", ") + ")"
+	return " (conflicts with " + store.ShortIDs(r.ConflictsWith, ", ") + ")"
 }
 
 func emitGraphContext(w io.Writer, event string) {

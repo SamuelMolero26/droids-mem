@@ -25,12 +25,9 @@ const (
 )
 
 // ContextTokens estimates what one default mem_context call costs an agent.
-// Total also covers the envelope, so it exceeds the two tiers combined.
 type ContextTokens struct {
 	TaskType string `json:"task_type"`
 	Total    int    `json:"total"`
-	Always   int    `json:"always"`
-	Browse   int    `json:"browse"`
 }
 
 // estimateTokens uses the ratio measured on real bundles with Claude Sonnet:
@@ -150,13 +147,7 @@ func (s *Store) contextTokens(ctx context.Context) ([]ContextTokens, error) {
 			}
 			return nil, fmt.Errorf("size context for %s: %w", tt.TaskType, err)
 		}
-		size := func(r *ContextResponse) int { return estimateTokens(len(RenderContext("", r, time.Now()))) }
-		costs = append(costs, ContextTokens{
-			TaskType: tt.TaskType,
-			Total:    size(resp),
-			Always:   size(&ContextResponse{LastSession: resp.LastSession, UserRules: resp.UserRules}),
-			Browse:   size(&ContextResponse{Browse: resp.Browse}),
-		})
+		costs = append(costs, ContextTokens{TaskType: tt.TaskType, Total: estimateTokens(len(RenderContext("", resp, time.Now())))})
 	}
 	slices.SortStableFunc(costs, func(a, b ContextTokens) int { return b.Total - a.Total })
 	return costs, nil

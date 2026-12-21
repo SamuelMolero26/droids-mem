@@ -259,9 +259,6 @@ func TestDoctor_ReportsContextTokens(t *testing.T) {
 	if got, want := costs[0].Total, len(b)*10/24; got != want {
 		t.Errorf("total = %d, want %d for %d bytes", got, want, len(b))
 	}
-	if c := costs[0]; c.Browse == 0 || c.Always <= c.Browse || c.Always+c.Browse > c.Total {
-		t.Errorf("tiers = %+v, want rules to dominate and tiers to fit the total", c)
-	}
 
 	var flagged []string
 	for _, w := range rep.Warnings {

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -273,19 +274,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// A refresh (delete/pull) can drop the active project; a vanished
 			// slug clears the filter back to all projects rather than
 			// silently filtering by a project that no longer exists.
-			if m.query.taskType != "" {
-				found := false
-				for _, tt := range m.taskTypes {
-					if tt.TaskType == m.query.taskType {
-						found = true
-						break
-					}
-				}
-				if !found { // the list was loaded under that filter: reload it
-					m.query.taskType = ""
-					m.gen++
-					cmd = m.loadCmd(m.gen, m.query)
-				}
+			if m.query.taskType != "" && !slices.ContainsFunc(m.taskTypes, func(tt store.TaskTypeCount) bool { return tt.TaskType == m.query.taskType }) {
+				m.query.taskType = "" // the list was loaded under that filter: reload it
+				m.gen++
+				cmd = m.loadCmd(m.gen, m.query)
 			}
 			m.clampProjectCursor()
 			return m, cmd
