@@ -37,6 +37,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first open (schema v12); no row is removed.
 
 ### Added
+- **The TUI can filter by project.** Pressing `p` cycles all projects and then
+  each project in the corpus, in both list and live search; the active project
+  shows as a chip by the search box and `esc` clears it like the scope filter.
+  Recent sessions no longer get displaced by other projects' newer rows.
 - **Swift repos now get a code graph.** `.swift` files are indexed by the
   syntactic mapper tier alongside Python/TS/JS: types, protocols, methods,
   initializers, extensions (nested under the extended type) and member

@@ -38,6 +38,16 @@ func scopeLabel(s string) string {
 	return s
 }
 
+// projectName resolves the PROJECT cycle position to a slug: projectIdx 0 is
+// "all projects" (""), 1..len(taskTypes) picks that entry. The slug list is
+// dynamic (the corpus census), unlike the fixed scopeFilters rotation.
+func (m Model) projectName() string {
+	if m.projectIdx <= 0 || m.projectIdx > len(m.taskTypes) {
+		return ""
+	}
+	return m.taskTypes[m.projectIdx-1].TaskType
+}
+
 // focus is which of the three panes owns the arrow keys (ADR-0021). Printable
 // keys always feed search regardless of focus; tab cycles this.
 type focus int
@@ -72,9 +82,10 @@ func kindLabel(k string) string {
 // non-empty search (≥ minSearchRunes) drives store.Search; otherwise store.List
 // with the kind filter. Both the initial load and every refresh re-issue it.
 type queryDesc struct {
-	search string
-	kind   string
-	scope  string // "" = all; "personal"|"shared" (SCOPE filter, cycled by `s`)
+	search   string
+	kind     string
+	scope    string // "" = all; "personal"|"shared" (SCOPE filter, cycled by `s`)
+	taskType string // "" = all projects; a slug (PROJECT filter, cycled by `p`)
 }
 
 // --- messages ---
@@ -95,6 +106,10 @@ type countsMsg struct {
 	total  int
 	shared int
 	err    error
+}
+type taskTypesMsg struct {
+	types []store.TaskTypeCount
+	err   error
 }
 type deletedMsg struct{ err error }
 type sharedMsg struct {
@@ -127,6 +142,12 @@ type Model struct {
 	counts   map[string]int
 	total    int
 	shared   int // scope=='shared' census, feeds the SCOPE sidebar section
+
+	// taskTypes is the per-project census (ListTaskTypes) feeding the `p`
+	// PROJECT cycle; projectIdx 0 = all projects. Refreshed wherever counts
+	// refresh so a pull/delete never leaves the cycle stale.
+	taskTypes  []store.TaskTypeCount
+	projectIdx int
 
 	// selected is the multi-select set for sharing (row id → chosen). Empty means
 	// the share action targets the cursor row instead.
@@ -191,8 +212,8 @@ func New(s *store.Store, version string) Model {
 }
 
 func (m Model) Init() tea.Cmd {
-	// gen 0 initial list load + one-shot census, plus a courtesy update check.
-	return tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), checkUpdateCmd(m.version))
+	// gen 0 initial list load + one-shot censuses, plus a courtesy update check.
+	return tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd(), checkUpdateCmd(m.version))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -244,6 +265,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case taskTypesMsg:
+		if msg.err == nil {
+			m.taskTypes = msg.types
+			// Re-derive the cycle position from the active slug: a refresh
+			// (delete/pull) can reorder or drop projects, and a stale index
+			// would silently filter by the wrong project. A vanished slug
+			// clears the filter back to all projects.
+			m.projectIdx = 0
+			if m.query.taskType != "" {
+				found := false
+				for i, tt := range m.taskTypes {
+					if tt.TaskType == m.query.taskType {
+						m.projectIdx, found = i+1, true
+						break
+					}
+				}
+				if !found {
+					m.query.taskType = ""
+				}
+			}
+		}
+		return m, nil
+
 	case deletedMsg:
 		if msg.err != nil {
 			m.status = "delete failed: " + msg.err.Error()
@@ -252,7 +296,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeNormal
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case sharedMsg:
 		m.mode = modeNormal
@@ -263,7 +307,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		clear(m.selected) // clear in place — the delegate shares this map instance
 		m.status = fmt.Sprintf("✓ pushed %d %s", msg.n, plural(msg.n, "memory", "memories"))
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case pulledMsg:
 		if msg.err != nil {
@@ -273,7 +317,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		r := msg.res
 		m.status = fmt.Sprintf("✓ pulled: %d imported, %d skipped, %d failed", r.Imported, r.Skipped, r.Failed)
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case scopeChangedMsg:
 		if msg.err != nil {
@@ -282,7 +326,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.status = ""
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case tickMsg:
 		if msg.gen != m.gen {
@@ -405,6 +449,11 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.gen++
 			return m, m.loadCmd(m.gen, m.query)
 		}
+		if m.query.taskType != "" { // then an active project filter
+			m.query.taskType, m.projectIdx = "", 0
+			m.gen++
+			return m, m.loadCmd(m.gen, m.query)
+		}
 		if m.focus == focusDetail {
 			m.focus = focusList
 			return m, nil
@@ -427,6 +476,16 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.String() == "s" && m.search.Value() == "" {
 		m.scopeIdx = (m.scopeIdx + 1) % len(scopeFilters)
 		m.query.scope = scopeFilters[m.scopeIdx]
+		m.gen++
+		return m, m.loadCmd(m.gen, m.query)
+	}
+
+	// `p` cycles the PROJECT filter the same way: all → each project in the
+	// corpus census → all. Same empty-search-box rule as `s` (and the same
+	// cost: a search cannot begin with 'p' from empty).
+	if msg.String() == "p" && m.search.Value() == "" {
+		m.projectIdx = (m.projectIdx + 1) % (len(m.taskTypes) + 1)
+		m.query.taskType = m.projectName()
 		m.gen++
 		return m, m.loadCmd(m.gen, m.query)
 	}
@@ -481,13 +540,13 @@ func (m Model) loadCmd(gen int, q queryDesc) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 		if len([]rune(q.search)) >= minSearchRunes {
-			resp, err := s.Search(ctx, store.SearchRequest{Query: q.search, Kind: q.kind, Limit: searchLimit})
+			resp, err := s.Search(ctx, store.SearchRequest{Query: q.search, Kind: q.kind, TaskType: q.taskType, Limit: searchLimit})
 			if err != nil {
 				return itemsMsg{gen: gen, err: err}
 			}
 			return itemsMsg{gen: gen, items: itemsFromSearch(resp)}
 		}
-		resp, err := s.List(ctx, store.ListRequest{Kind: q.kind, Scope: q.scope, Limit: listPageLimit})
+		resp, err := s.List(ctx, store.ListRequest{Kind: q.kind, Scope: q.scope, TaskType: q.taskType, Limit: listPageLimit})
 		if err != nil {
 			return itemsMsg{gen: gen, err: err}
 		}
@@ -523,6 +582,17 @@ func (m Model) detailCmd(gen int, id string) tea.Cmd {
 		}
 		neighbors, _ := s.Neighbors(ctx, id, 0) // best-effort: no connections on error
 		return detailMsg{gen: gen, mem: mem, neighbors: neighbors}
+	}
+}
+
+// taskTypesCmd loads the per-project census feeding the `p` cycle. Refreshed
+// alongside countsCmd after every mutation so deleted/pull-imported projects
+// appear and vanish without a restart.
+func (m Model) taskTypesCmd() tea.Cmd {
+	s := m.store
+	return func() tea.Msg {
+		types, err := s.ListTaskTypes(context.Background())
+		return taskTypesMsg{types: types, err: err}
 	}
 }
 

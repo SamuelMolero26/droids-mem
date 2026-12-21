@@ -16,11 +16,13 @@ on the focused pane (kind filter / list / detail scroll); the detail pane follow
 the list cursor. enter jumps to the detail pane, ctrl+d deletes with
 confirmation, esc backs out or quits.
 
-Sharing (ADR-0028): s cycles the SCOPE filter (all/personal/shared); space
-multi-selects rows; ctrl+s opens the share-confirm dialog (flips the selection
-into the git-tracked shared pool); ctrl+x unshares the cursor row. s and space
-act only from an empty search box. Reads do not move the Expand signal; deletes
-route through prune.`,
+Sharing (ADR-0028): s cycles the SCOPE filter (all/personal/shared); p cycles
+the PROJECT filter (all, then each project in the corpus); space multi-selects
+rows; ctrl+s opens the share-confirm dialog (flips the selection into the
+git-tracked shared pool); ctrl+x unshares the cursor row. s, p and space act
+only from an empty search box; esc clears the search, then the scope and
+project filters. Reads do not move the Expand signal; deletes route through
+prune.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			s, err := a.store()
 			if err != nil {

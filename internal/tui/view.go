@@ -46,6 +46,9 @@ func (m Model) searchView() string {
 	if m.query.scope != "" { // active scope filter shows as a cyan chip left of kind
 		pill = sharedChip.Render("scope:"+m.query.scope+" ×") + " " + pill
 	}
+	if m.query.taskType != "" { // active project filter, leftmost like scope
+		pill = sharedChip.Render("project:"+truncate(m.query.taskType, 24)+" ×") + " " + pill
+	}
 	pill += " " + hintStyle.Render("⇥ cycle")
 	left := displayText(m.search.View())
 	gap := max(1, m.width-lipgloss.Width(left)-lipgloss.Width(pill))
@@ -191,6 +194,7 @@ func (m Model) footerView() string {
 		footerKey.Render("^s") + footerStyle.Render(" share   ") +
 		footerKey.Render("^p") + footerStyle.Render(" pull   ") +
 		footerKey.Render("s") + footerStyle.Render(" scope   ") +
+		footerKey.Render("p") + footerStyle.Render(" project   ") +
 		footerKey.Render("^d") + footerStyle.Render(" delete")
 	if it, ok := m.list.SelectedItem().(listItem); ok && it.shared {
 		left += "   " + footerKey.Render("^x") + footerStyle.Render(" unshare")
