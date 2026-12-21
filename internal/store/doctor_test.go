@@ -3,10 +3,12 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"github.com/samuelmolero26/droids-mem/internal/db"
 	"github.com/samuelmolero26/droids-mem/internal/store"
 	_ "modernc.org/sqlite"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -204,5 +206,70 @@ func TestList_ProjectsAuthoredAt(t *testing.T) {
 	}
 	if got := listResp.Memories[0].AuthoredAt; got != past {
 		t.Errorf("AuthoredAt = %d, want %d", got, past)
+	}
+}
+
+// Doctor reports what each project's default mem_context costs an agent, and
+// flags a project whose newest rules and session are long enough to dominate.
+func TestDoctor_ReportsContextTokens(t *testing.T) {
+	s := newTestStore(t)
+	ctx := t.Context()
+	small := userRule("Indentation", "Use tabs")
+	small.TaskType = "small"
+	if _, err := s.Save(ctx, small); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		if i < 5 {
+			big := userRule(fmt.Sprintf("Large rule %d", i), strings.Repeat(fmt.Sprintf("clause%d ", i), 500))
+			big.TaskType = "big"
+			if _, err := s.Save(ctx, big); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mid := userRule("Medium", strings.Repeat("word ", 20))
+		mid.TaskType = fmt.Sprintf("mid%d", i)
+		if _, err := s.Save(ctx, mid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, learned := range map[string]string{
+		"session_summary": strings.Repeat("handoff ", 500), "error_resolution": "raise the limit",
+	} {
+		if _, err := s.Save(ctx, store.SaveRequest{TaskType: "big", Kind: kind, Title: kind, What: "w", Learned: learned}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rep, err := s.Doctor(ctx, "unused")
+	if err != nil {
+		t.Fatal(err)
+	}
+	costs := rep.ContextTokens
+	if len(costs) != 5 || costs[0].TaskType != "big" {
+		t.Fatalf("context_tokens = %+v, want the 5 costliest projects, big first", costs)
+	}
+
+	// The estimate must describe the payload agents receive.
+	bundle, err := s.Context(ctx, store.ContextRequest{TaskType: "big"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := store.RenderContext("", bundle, time.Now())
+	if got, want := costs[0].Total, len(b)*10/24; got != want {
+		t.Errorf("total = %d, want %d for %d bytes", got, want, len(b))
+	}
+	if c := costs[0]; c.Browse == 0 || c.Always <= c.Browse || c.Always+c.Browse > c.Total {
+		t.Errorf("tiers = %+v, want rules to dominate and tiers to fit the total", c)
+	}
+
+	var flagged []string
+	for _, w := range rep.Warnings {
+		if strings.Contains(w, "mem_context") {
+			flagged = append(flagged, w)
+		}
+	}
+	if len(flagged) != 1 || !strings.Contains(flagged[0], `"big"`) {
+		t.Errorf("warnings = %q, want one naming only big", rep.Warnings)
 	}
 }

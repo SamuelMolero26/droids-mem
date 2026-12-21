@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"time"
 )
 
-// Growth warning thresholds (ADR-0010). Both fire at 80% of their ceiling so
+// Growth warning thresholds (ADR-0010). The first two fire at 80% of a ceiling so
 // the operator hears about growth before it degrades anything.
 const (
 	// warnDBSizeBytes: 80% of the PRD §3.2 25 MB storage target.
@@ -14,20 +17,41 @@ const (
 	// warnRowCount: 80% of the ~10k-row ceiling similarity ranking
 	// was tuned for.
 	warnRowCount = 8000
+	// warnContextTokens is about twice the largest bundle seen in real use.
+	// Counts per tier are capped, so only long lessons can reach it.
+	warnContextTokens = 10_000
+	// doctorContextProjects bounds the report to the costliest projects.
+	doctorContextProjects = 5
 )
 
+// ContextTokens estimates what one default mem_context call costs an agent.
+// Total also covers the envelope, so it exceeds the two tiers combined.
+type ContextTokens struct {
+	TaskType string `json:"task_type"`
+	Total    int    `json:"total"`
+	Always   int    `json:"always"`
+	Browse   int    `json:"browse"`
+}
+
+// estimateTokens uses the ratio measured on real bundles with Claude Sonnet:
+// 2.2 to 2.6 bytes per token. Bundles are far denser than prose, so the
+// common bytes/4 rule reports little more than half the real cost.
+func estimateTokens(bytes int) int { return bytes * 10 / 24 }
+
 type DoctorReport struct {
-	Status       string   `json:"status"`
-	IntegrityOK  bool     `json:"integrity_ok"`
-	Rebuilt      bool     `json:"rebuilt"`
-	Optimized    bool     `json:"optimized"`
-	Vacuumed     bool     `json:"vacuumed"`
-	BytesBefore  int64    `json:"bytes_before"`
-	BytesAfter   int64    `json:"bytes_after"`
-	BytesFreed   int64    `json:"bytes_freed"`
-	TotalRows    int64    `json:"total_rows"`
-	Warnings     []string `json:"warnings,omitempty"`
-	IntegrityErr string   `json:"integrity_error,omitempty"`
+	Status      string `json:"status"`
+	IntegrityOK bool   `json:"integrity_ok"`
+	Rebuilt     bool   `json:"rebuilt"`
+	Optimized   bool   `json:"optimized"`
+	Vacuumed    bool   `json:"vacuumed"`
+	BytesBefore int64  `json:"bytes_before"`
+	BytesAfter  int64  `json:"bytes_after"`
+	BytesFreed  int64  `json:"bytes_freed"`
+	TotalRows   int64  `json:"total_rows"`
+	// ContextTokens lists the costliest projects, highest first.
+	ContextTokens []ContextTokens `json:"context_tokens_est,omitempty"`
+	Warnings      []string        `json:"warnings,omitempty"`
+	IntegrityErr  string          `json:"integrity_error,omitempty"`
 }
 
 // Doctor runs FTS integrity-check, rebuilds the FTS index if divergent,
@@ -95,7 +119,47 @@ func (s *Store) Doctor(ctx context.Context, dbPath string) (*DoctorReport, error
 			oversized, MaxMemoryPayloadBytes))
 	}
 
+	costs, err := s.contextTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range costs {
+		if c.Total > warnContextTokens {
+			rep.Warnings = append(rep.Warnings, fmt.Sprintf(
+				"mem_context for %q costs ~%d tokens per call, over the %d-token warning threshold; shorten its newest user_rule and session_summary lessons",
+				c.TaskType, c.Total, warnContextTokens))
+		}
+	}
+	rep.ContextTokens = costs[:min(len(costs), doctorContextProjects)]
+
 	return rep, nil
+}
+
+// contextTokens sizes every project's default bundle, costliest first.
+func (s *Store) contextTokens(ctx context.Context) ([]ContextTokens, error) {
+	types, err := s.ListTaskTypes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	costs := make([]ContextTokens, 0, len(types))
+	for _, tt := range types {
+		resp, err := s.Context(ctx, ContextRequest{TaskType: tt.TaskType})
+		if err != nil {
+			if _, ok := errors.AsType[*ValidationError](err); ok {
+				continue // a name predating the slug rule; agents cannot load it either
+			}
+			return nil, fmt.Errorf("size context for %s: %w", tt.TaskType, err)
+		}
+		size := func(r *ContextResponse) int { return estimateTokens(len(RenderContext("", r, time.Now()))) }
+		costs = append(costs, ContextTokens{
+			TaskType: tt.TaskType,
+			Total:    size(resp),
+			Always:   size(&ContextResponse{LastSession: resp.LastSession, UserRules: resp.UserRules}),
+			Browse:   size(&ContextResponse{Browse: resp.Browse}),
+		})
+	}
+	slices.SortStableFunc(costs, func(a, b ContextTokens) int { return b.Total - a.Total })
+	return costs, nil
 }
 
 // growthWarnings implements the ADR-0010 observability checks: no automatic
