@@ -83,6 +83,20 @@ def check(root):
     reject(root, "internal/store/judge.go", "return !unicode.IsLetter(r) && ",
            "return !(r < 128 && unicode.IsLetter(r)) && ", "related pairs")
 
+    graph = "internal/graph/query.go"
+    # The original defect: test rows use up the cap and hide production callers.
+    reject(root, graph, 'apart := !strings.HasSuffix(file, "_test.go")', "apart := false",
+           "callers of", "TestGraph_LeanCallers")
+    reject(root, graph, "ORDER BY (s.package != ?), s.qname", "ORDER BY (s.package = ?), s.qname",
+           "callers of", "TestGraph_LeanCallers")
+    reject(root, graph, "if len(*out) >= maxNeighbors {", "if len(*out) > maxNeighbors {",
+           "callers of", "TestGraph_LeanCallers")
+    reject(root, graph, "FROM up WHERE sym <> ? LIMIT ?)`, id, id,", "FROM up LIMIT ?)`, id,",
+           "callers of", "TestGraph_LeanCallers")
+    walk = "formal/lean/CallerWalk.lean"
+    reject(root, walk, "!(apart && g.test s)", "true || !(apart && g.test s)", "CallerWalk.lean")
+    reject(root, walk, "decide (cap < (callerRows", "decide (cap + 1 < (callerRows", "CallerWalk.lean")
+
     hook = "cmd/droids-mem/session_recall.go"
     reject(root, hook, "projectSize/5 {", "projectSize/4 {",
            ", Lean ", "TestRecall_LeanGate")
