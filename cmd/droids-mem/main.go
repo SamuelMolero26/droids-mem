@@ -156,6 +156,7 @@ start of each run — all via a local binary with zero external dependencies.`,
 		newServeCmd(a),
 		newEnsureServerCmd(),
 		newMigrateCmd(a),
+		newBindCmd(a),
 	)
 
 	// Signal-aware root context so Ctrl-C reaches cmd.Context() — without it a

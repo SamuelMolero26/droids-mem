@@ -88,7 +88,7 @@ type ContextResponse struct {
 }
 
 func (s *Store) Context(ctx context.Context, req ContextRequest) (*ContextResponse, error) {
-	taskType := strings.ToLower(strings.TrimSpace(req.TaskType))
+	taskType := s.hostTaskType(req.TaskType)
 	if err := s.checkProject(taskType); err != nil {
 		return nil, err
 	}

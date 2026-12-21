@@ -132,7 +132,11 @@ func (s *Store) RecentSummaries(ctx context.Context, limit int) (*RecentSessions
 }
 
 // recent runs the shared newest-first query; where is a constant, never input.
+// A host-bound store sees only its own project, filtered before the limit.
 func (s *Store) recent(ctx context.Context, where string, limit int) (*RecentSessionsResponse, error) {
+	if s.project != nil && *s.project == "" {
+		return nil, s.checkProject("")
+	}
 	if limit <= 0 {
 		limit = 10
 	}
@@ -145,10 +149,10 @@ func (s *Store) recent(ctx context.Context, where string, limit int) (*RecentSes
 		SELECT id, session_id, task_type, kind, title, what, learned, tags, fingerprint, created_at, updated_at,
 		       expand_count, COALESCE(last_expanded_at, 0), origin
 		FROM memories
-		WHERE `+where+`
+		WHERE `+where+` AND (? IS NULL OR task_type = ?)
 		ORDER BY created_at DESC, id DESC
 		LIMIT ?
-	`, limit)
+	`, s.project, s.project, limit)
 	if err != nil {
 		return nil, fmt.Errorf("recent query: %w", err)
 	}
@@ -249,6 +253,10 @@ func (s *Store) Counts(ctx context.Context) (*CountsResponse, error) {
 // Get re-reads after recording so the response includes the updated expand
 // signal (expand_count and last_expanded_at reflect the just-made increment).
 func (s *Store) Get(ctx context.Context, id string) (*Memory, error) {
+	id, err := s.resolveID(ctx, "id", id)
+	if err != nil {
+		return nil, err
+	}
 	m, err := s.GetRow(ctx, id)
 	if err != nil || m == nil {
 		return m, err

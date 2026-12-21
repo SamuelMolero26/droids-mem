@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -96,27 +97,17 @@ func TestContextHandler_BrowseDisclosesGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var env contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, res)), &env); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if len(env.Context.Browse) == 0 {
-		t.Fatal("want browse-tier stub, got none")
-	}
-	if len(env.Context.Help) != 1 || !strings.Contains(env.Context.Help[0], "mem_get") {
-		t.Errorf("browse help = %v, want mem_get disclosure", env.Context.Help)
+	got := okText(t, res)
+	if !strings.Contains(got, "error_resolution[1]{id,title,snippet,age_days}:") || !strings.Contains(got, "\nhelp: mem_get") {
+		t.Errorf("bundle = %q, want a browse table and mem_get disclosure", got)
 	}
 
 	empty, err := contextHandler(st)(context.Background(), mcp.CallToolRequest{}, contextArgs{TaskType: "helpctx-empty"})
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var emptyEnv contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, empty)), &emptyEnv); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if len(emptyEnv.Context.Help) != 0 {
-		t.Errorf("empty browse help = %v, want none", emptyEnv.Context.Help)
+	if got := okText(t, empty); !strings.HasSuffix(got, "\nno lessons yet") {
+		t.Errorf("empty bundle = %q, want an explicit empty state without help", got)
 	}
 }
 
@@ -126,12 +117,8 @@ func TestContextHandler_MintsSessionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var env contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, res)), &env); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if env.SessionID == "" || env.Context == nil {
-		t.Fatalf("want session_id + context, got %+v", env)
+	if got := okText(t, res); !regexp.MustCompile(`^session_id: sess_[0-9A-Z]{26}\n`).MatchString(got) {
+		t.Fatalf("bundle = %q, want a minted session_id first", got)
 	}
 }
 
@@ -154,18 +141,9 @@ func TestContextHandler_StubbedSessionDisclosesGetWithoutBrowse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var env contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, res)), &env); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if len(env.Context.Browse) != 0 || env.Context.LastSession == nil {
-		t.Fatalf("unexpected refresh shape: %+v", env.Context)
-	}
-	if env.Context.LastSession.Learned != "" || env.Context.StubbedCount != 1 {
-		t.Fatalf("legacy session was not stubbed: %+v", env.Context.LastSession)
-	}
-	if len(env.Context.Help) != 1 || !strings.Contains(env.Context.Help[0], "mem_get") {
-		t.Fatalf("stubbed session help = %v, want mem_get disclosure", env.Context.Help)
+	got := okText(t, res)
+	if !strings.Contains(got, "last_session[1]{id,title,age_days}:\n  00000001,Legacy summary,") || !strings.Contains(got, "\nhelp: mem_get") {
+		t.Fatalf("bundle = %q, want the session as a stub with mem_get disclosure", got)
 	}
 }
 
@@ -203,7 +181,7 @@ func TestCorpusHandler_IncludesManualSummariesNewerThanAutos(t *testing.T) {
 	ctx := context.Background()
 
 	auto, err := st.Save(ctx, store.SaveRequest{
-		TaskType: "claude_session", Kind: "session_summary",
+		TaskType: "crm_upload", Kind: "session_summary",
 		Title: "Auto nightly session recap", What: "flushed session context",
 		Learned: "checkpoint pipeline state for the next run alpha",
 		Origin:  "auto",
@@ -236,7 +214,7 @@ func TestCorpusHandler_IncludesManualSummariesNewerThanAutos(t *testing.T) {
 		}
 	}
 
-	res, err := corpusHandler(st)(ctx, mcp.CallToolRequest{}, corpusArgs{})
+	res, err := corpusHandler(st.ForProject("crm_upload"))(ctx, mcp.CallToolRequest{}, corpusArgs{})
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
@@ -256,5 +234,89 @@ func TestCorpusHandler_IncludesManualSummariesNewerThanAutos(t *testing.T) {
 	}
 	if first.CreatedAt <= second.CreatedAt {
 		t.Errorf("recent_sessions not newest-first: %d then %d", first.CreatedAt, second.CreatedAt)
+	}
+}
+
+// Cross-project search is discovery only: mem_get refuses other projects' ids,
+// so neither the hint nor the refusal may send the agent into a dead end.
+func TestCrossProjectSearch_HintMatchesGetAccess(t *testing.T) {
+	op := newTestStore(t)
+	ctx := t.Context()
+	foreign, err := op.Save(ctx, store.SaveRequest{
+		TaskType: "kyoto-trip", Kind: "task_pattern",
+		Title: "Ryokan booking", What: "booked", Learned: "reserve the tea ceremony early",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := op.ForProject("billing")
+
+	res, err := searchHandler(st)(ctx, mcp.CallToolRequest{}, searchArgs{Query: "ryokan", AllProjects: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := okText(t, res); !strings.HasPrefix(got, "results[1 of 1]{id,task_type,") || !strings.Contains(got, "only the bound project") {
+		t.Fatalf("cross-project search = %q, want the project named and mem_get limited to the bound one", got)
+	}
+
+	res, err = getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: foreign.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(errText(t, res), "not found in the bound project") {
+		t.Fatalf("foreign get = %+v, want a refusal naming the bound project", res)
+	}
+}
+
+// mem_corpus is the bound project's session list and nothing else: filtered
+// before the limit (a newer foreign recap must not displace limit=1), each id
+// opens with one mem_get, and an unbound host is refused.
+func TestCorpusHandler_ProjectRecapsOpenDirectly(t *testing.T) {
+	op := newTestStore(t)
+	ctx := t.Context()
+	recap := func(project, learned string, ts int64) string {
+		t.Helper()
+		m, err := op.Save(ctx, store.SaveRequest{
+			TaskType: project, Kind: "session_summary", Title: project + " recap", What: "session", Learned: learned,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := op.DB().Exec(`UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?`, ts, ts, m.ID); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	mine := recap("crm_upload", "cap uploads at 200 rows", 100)
+	recap("kyoto-trip", "reserve the tea ceremony", 200)
+	st := op.ForProject("crm_upload")
+
+	res, err := corpusHandler(st)(ctx, mcp.CallToolRequest{}, corpusArgs{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"task_type":"crm_upload","recent_sessions":[{"id":"` + store.ShortID(mine) + `","title":"crm_upload recap","created_at":100,"origin":"manual"}]}`
+	if got := okText(t, res); got != want {
+		t.Fatalf("corpus = %s\nwant %s", got, want)
+	}
+	got, err := getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: store.ShortID(mine)})
+	if err != nil || got.IsError {
+		t.Errorf("recap id does not open with mem_get: %+v, %v", got, err)
+	}
+
+	res, err = corpusHandler(op.ForProject("empty"))(ctx, mcp.CallToolRequest{}, corpusArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := okText(t, res); got != `{"task_type":"empty","recent_sessions":[]}` {
+		t.Errorf("project without sessions = %s, want an explicit empty list", got)
+	}
+
+	res, err = corpusHandler(op.ForProject(""))(ctx, mcp.CallToolRequest{}, corpusArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.IsError || !strings.Contains(errText(t, res), "project_unbound") {
+		t.Errorf("unbound corpus = %+v, want project_unbound", res)
 	}
 }

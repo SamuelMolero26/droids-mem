@@ -54,7 +54,8 @@ type mode int
 const (
 	modeNormal mode = iota
 	modeConfirm
-	modeShare // share-confirm dialog: flip selected memories into the shared pool
+	modeShare   // share-confirm dialog: flip selected memories into the shared pool
+	modeProject // project picker: scroll or type to select the PROJECT filter
 )
 
 // sidebarKinds is the fixed KINDS rotation shown in the sidebar; "" is the
@@ -72,9 +73,10 @@ func kindLabel(k string) string {
 // non-empty search (≥ minSearchRunes) drives store.Search; otherwise store.List
 // with the kind filter. Both the initial load and every refresh re-issue it.
 type queryDesc struct {
-	search string
-	kind   string
-	scope  string // "" = all; "personal"|"shared" (SCOPE filter, cycled by `s`)
+	search   string
+	kind     string
+	scope    string // "" = all; "personal"|"shared" (SCOPE filter, cycled by `s`)
+	taskType string // "" = all projects; a slug (PROJECT filter, picked by `p`)
 }
 
 // --- messages ---
@@ -95,6 +97,10 @@ type countsMsg struct {
 	total  int
 	shared int
 	err    error
+}
+type taskTypesMsg struct {
+	types []store.TaskTypeCount
+	err   error
 }
 type deletedMsg struct{ err error }
 type sharedMsg struct {
@@ -117,16 +123,25 @@ type Model struct {
 	mode  mode
 	focus focus
 
-	search    textinput.Model
-	repoInput textinput.Model // pool git repo path, edited in the share modal (ADR-0028)
-	list      list.Model
-	detail    viewport.Model
+	search       textinput.Model
+	repoInput    textinput.Model // pool git repo path, edited in the share modal (ADR-0028)
+	projectInput textinput.Model // type-to-filter field of the project picker
+	list         list.Model
+	detail       viewport.Model
 
 	kindIdx  int
 	scopeIdx int
 	counts   map[string]int
 	total    int
 	shared   int // scope=='shared' census, feeds the SCOPE sidebar section
+
+	// taskTypes is the per-project census (ListTaskTypes) feeding the `p`
+	// project picker (see project_picker.go); its first entry is the synthetic
+	// "all projects" row. Refreshed wherever counts refresh so a pull/delete
+	// never leaves the picker stale.
+	taskTypes     []store.TaskTypeCount
+	projectCursor int // picker row (into filteredProjects) under the cursor
+	projectOffset int // first visible picker row (scroll window)
 
 	// selected is the multi-select set for sharing (row id → chosen). Empty means
 	// the share action targets the cursor row instead.
@@ -166,6 +181,11 @@ func New(s *store.Store, version string) Model {
 	ri.Prompt = ""
 	ri.Cursor.Style = lipgloss.NewStyle().Foreground(colSelect)
 
+	pi := textinput.New()
+	pi.Placeholder = "type to search projects…"
+	pi.Prompt = "› "
+	pi.Cursor.Style = lipgloss.NewStyle().Foreground(colSelect)
+
 	// selected is shared by reference with the delegate so ticked rows render a
 	// dot without threading state through every Render; it's cleared in place
 	// (never reassigned) so the delegate keeps pointing at the live set.
@@ -177,22 +197,23 @@ func New(s *store.Store, version string) Model {
 	l.SetShowStatusBar(false)
 
 	m := Model{
-		store:     s,
-		mode:      modeNormal,
-		focus:     focusList,
-		list:      l,
-		search:    ti,
-		repoInput: ri,
-		counts:    map[string]int{},
-		selected:  selected,
-		version:   version,
+		store:        s,
+		mode:         modeNormal,
+		focus:        focusList,
+		list:         l,
+		search:       ti,
+		repoInput:    ri,
+		projectInput: pi,
+		counts:       map[string]int{},
+		selected:     selected,
+		version:      version,
 	}
 	return m
 }
 
 func (m Model) Init() tea.Cmd {
-	// gen 0 initial list load + one-shot census, plus a courtesy update check.
-	return tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), checkUpdateCmd(m.version))
+	// gen 0 initial list load + one-shot censuses, plus a courtesy update check.
+	return tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd(), checkUpdateCmd(m.version))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -200,6 +221,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
+		m.clampProjectCursor()
 		m.ready = true
 		// layout replaces the detail viewport, so its content is rendered again
 		// at the new width. The clear removes what a frame drawn at the old
@@ -244,6 +266,32 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case taskTypesMsg:
+		if msg.err == nil {
+			m.taskTypes = msg.types
+			var cmd tea.Cmd
+			// A refresh (delete/pull) can drop the active project; a vanished
+			// slug clears the filter back to all projects rather than
+			// silently filtering by a project that no longer exists.
+			if m.query.taskType != "" {
+				found := false
+				for _, tt := range m.taskTypes {
+					if tt.TaskType == m.query.taskType {
+						found = true
+						break
+					}
+				}
+				if !found { // the list was loaded under that filter: reload it
+					m.query.taskType = ""
+					m.gen++
+					cmd = m.loadCmd(m.gen, m.query)
+				}
+			}
+			m.clampProjectCursor()
+			return m, cmd
+		}
+		return m, nil
+
 	case deletedMsg:
 		if msg.err != nil {
 			m.status = "delete failed: " + msg.err.Error()
@@ -252,7 +300,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.mode = modeNormal
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case sharedMsg:
 		m.mode = modeNormal
@@ -263,7 +311,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		clear(m.selected) // clear in place — the delegate shares this map instance
 		m.status = fmt.Sprintf("✓ pushed %d %s", msg.n, plural(msg.n, "memory", "memories"))
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case pulledMsg:
 		if msg.err != nil {
@@ -273,7 +321,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		r := msg.res
 		m.status = fmt.Sprintf("✓ pulled: %d imported, %d skipped, %d failed", r.Imported, r.Skipped, r.Failed)
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case scopeChangedMsg:
 		if msg.err != nil {
@@ -282,7 +330,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.status = ""
 		m.gen++
-		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd())
+		return m, tea.Batch(m.loadCmd(m.gen, m.query), m.countsCmd(), m.taskTypesCmd())
 
 	case tickMsg:
 		if msg.gen != m.gen {
@@ -337,6 +385,9 @@ func (m Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.repoInput, cmd = m.repoInput.Update(msg)
 			return m, cmd
 		}
+	}
+	if m.mode == modeProject {
+		return m.handleProjectKey(msg)
 	}
 	return m.handleNormalKey(msg)
 }
@@ -405,6 +456,11 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.gen++
 			return m, m.loadCmd(m.gen, m.query)
 		}
+		if m.query.taskType != "" { // then an active project filter
+			m.query.taskType = ""
+			m.gen++
+			return m, m.loadCmd(m.gen, m.query)
+		}
 		if m.focus == focusDetail {
 			m.focus = focusList
 			return m, nil
@@ -429,6 +485,14 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.query.scope = scopeFilters[m.scopeIdx]
 		m.gen++
 		return m, m.loadCmd(m.gen, m.query)
+	}
+
+	// `p` opens the project picker: scroll the census with the arrows or type
+	// to filter it, enter selects. Same empty-search-box rule as `s` (and the
+	// same cost: a search cannot begin with 'p' from empty).
+	if msg.String() == "p" && m.search.Value() == "" {
+		m.openProjectPicker()
+		return m, nil
 	}
 
 	// Everything else is text input into the search box (always-on, ADR-0021). A
@@ -481,13 +545,13 @@ func (m Model) loadCmd(gen int, q queryDesc) tea.Cmd {
 	return func() tea.Msg {
 		ctx := context.Background()
 		if len([]rune(q.search)) >= minSearchRunes {
-			resp, err := s.Search(ctx, store.SearchRequest{Query: q.search, Kind: q.kind, Limit: searchLimit})
+			resp, err := s.Search(ctx, store.SearchRequest{Query: q.search, Kind: q.kind, TaskType: q.taskType, Limit: searchLimit})
 			if err != nil {
 				return itemsMsg{gen: gen, err: err}
 			}
 			return itemsMsg{gen: gen, items: itemsFromSearch(resp)}
 		}
-		resp, err := s.List(ctx, store.ListRequest{Kind: q.kind, Scope: q.scope, Limit: listPageLimit})
+		resp, err := s.List(ctx, store.ListRequest{Kind: q.kind, Scope: q.scope, TaskType: q.taskType, Limit: listPageLimit})
 		if err != nil {
 			return itemsMsg{gen: gen, err: err}
 		}
@@ -523,6 +587,17 @@ func (m Model) detailCmd(gen int, id string) tea.Cmd {
 		}
 		neighbors, _ := s.Neighbors(ctx, id, 0) // best-effort: no connections on error
 		return detailMsg{gen: gen, mem: mem, neighbors: neighbors}
+	}
+}
+
+// taskTypesCmd loads the per-project census feeding the `p` picker. Refreshed
+// alongside countsCmd after every mutation so deleted/pull-imported projects
+// appear and vanish without a restart.
+func (m Model) taskTypesCmd() tea.Cmd {
+	s := m.store
+	return func() tea.Msg {
+		types, err := s.ListTaskTypes(context.Background())
+		return taskTypesMsg{types: types, err: err}
 	}
 }
 

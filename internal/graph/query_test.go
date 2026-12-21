@@ -69,55 +69,20 @@ import "testing"
 func TestHubC(t *testing.T) { Hub() }
 `)
 
+	// The cap fits the production callers exactly, so any test row would hide one.
+	defer func(n int) { maxNeighbors = n }(maxNeighbors)
+	maxNeighbors = 2
 	m := NewManager(filepath.Join(t.TempDir(), "graphs"))
 	t.Cleanup(m.Close)
 	resp, err := m.Symbol(context.Background(), SymbolRequest{Repo: repo, Symbol: "zz.Hub", Direction: "up"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resp.Callers) != 5 {
-		t.Fatalf("want 5 total callers (2 production + 3 test), got %+v", resp.Callers)
+	if len(resp.Callers) != 2 || resp.Truncated || len(resp.TestCallers) != 3 {
+		t.Fatalf("callers = %+v (truncated %t), test callers = %+v; want 2 production rows, complete, and 3 tests",
+			resp.Callers, resp.Truncated, resp.TestCallers)
 	}
 	if resp.CallersInTests != 3 {
 		t.Errorf("CallersInTests = %d, want 3 (callers, not the 2 files they span)", resp.CallersInTests)
-	}
-}
-
-// TestNeighborOrdering_ProximityPreservedWithinTestGroup checks the second
-// half of the ordering contract: same-package proximity still applies WITHIN
-// the test-caller group, not just the production one. zz.Hub's test callers
-// here are all same-package (zz), so this also confirms the test group is not
-// dropped once every production caller has been shown.
-func TestNeighborOrdering_ProximityPreservedWithinTestGroup(t *testing.T) {
-	repo := copyFixture(t)
-	writeFile(t, filepath.Join(repo, "zz"), "hub_test.go", `package zz
-
-import "testing"
-
-func TestHubA(t *testing.T) { Hub() }
-`)
-
-	m := NewManager(filepath.Join(t.TempDir(), "graphs"))
-	t.Cleanup(m.Close)
-	resp, err := m.Symbol(context.Background(), SymbolRequest{Repo: repo, Symbol: "zz.Hub", Direction: "up"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.Callers) != 3 {
-		t.Fatalf("want 3 callers (2 production + 1 test), got %+v", resp.Callers)
-	}
-	var sawTest bool
-	for i, c := range resp.Callers {
-		isTest := strings.HasSuffix(c.File, "_test.go")
-		if isTest {
-			sawTest = true
-			continue
-		}
-		if sawTest {
-			t.Errorf("production caller %q (index %d) sorted after a test caller", c.QName, i)
-		}
-	}
-	if !sawTest {
-		t.Fatal("test caller TestHubA missing from callers")
 	}
 }

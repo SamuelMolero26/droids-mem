@@ -75,7 +75,7 @@ type SearchResponse struct {
 
 func (s *Store) Search(ctx context.Context, req SearchRequest) (*SearchResponse, error) {
 	if s.project != nil && !req.AllProjects {
-		req.TaskType = strings.ToLower(strings.TrimSpace(req.TaskType))
+		req.TaskType = s.hostTaskType(req.TaskType)
 		if req.TaskType == "" {
 			req.TaskType = *s.project
 		}

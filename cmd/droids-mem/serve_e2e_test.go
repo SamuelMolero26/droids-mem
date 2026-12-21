@@ -319,13 +319,10 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Fatalf("mem_save scope description must name 'personal' as default; got %q", desc)
 	}
 
-	ctxResp := s.callTool(t, sid, "mem_context", map[string]any{"task_type": "smoke"})
-	minted, _ := ctxResp["session_id"].(string)
-	if !strings.HasPrefix(minted, "sess_") {
-		t.Fatalf("expected session_id with sess_ prefix, got %q", minted)
-	}
-	if _, ok := ctxResp["context"].(map[string]any); !ok {
-		t.Fatalf("mem_context envelope missing 'context' field; got %v", ctxResp)
+	_, bundle := s.callToolRaw(t, sid, "mem_context", `{"task_type":"smoke"}`)
+	minted := strings.TrimSuffix(strings.TrimPrefix(bundle, "session_id: "), "\nno lessons yet")
+	if !strings.HasPrefix(minted, "sess_") || strings.ContainsAny(minted, " \n") {
+		t.Fatalf("mem_context = %q, want a session_id and an empty bundle", bundle)
 	}
 
 	args := map[string]any{
@@ -344,8 +341,8 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Fatalf("save returned session_id=%v, want %s", first["session_id"], minted)
 	}
 	id, _ := first["id"].(string)
-	if !strings.HasPrefix(id, "mem_") {
-		t.Fatalf("expected memory id with mem_ prefix, got %q", id)
+	if len(id) != 8 {
+		t.Fatalf("expected an 8-character memory id, got %q", id)
 	}
 
 	second := s.callTool(t, sid, "mem_save", args)
@@ -371,22 +368,16 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Errorf("blank title: isError=%t, body=%s; want retryable validation_error on title with message %q", isErr, text, "required")
 	}
 
-	corpus := s.callTool(t, sid, "mem_corpus", map[string]any{})
-	if corpus["total"] != float64(1) {
-		t.Errorf("corpus after rejected save = %v, want exactly the one saved memory", corpus)
+	if got := countMemories(t, s, sid, "rejected input persist smoke"); got != 1 {
+		t.Errorf("memories after rejected save = %v, want exactly the one saved", got)
 	}
 
-	search := s.callTool(t, sid, "mem_search", map[string]any{"query": "smoke", "task_type": "smoke"})
-	results, _ := search["results"].([]any)
-	if search["total"] != float64(1) || len(results) != 1 {
-		t.Fatalf("search = %v, want one matching memory", search)
-	}
-	match, _ := results[0].(map[string]any)
-	if match["id"] != id || match["learned_preview"] != args["learned"] {
-		t.Fatalf("search result = %v, want ID %s and preview %q", match, id, args["learned"])
+	_, search := s.callToolRaw(t, sid, "mem_search", `{"query":"smoke","task_type":"smoke"}`)
+	if want := "results[1 of 1]{id,kind,title,learned_preview,age_days}:\n  " + id + ",task_pattern,smoke save,omitted scope must persist as personal,0\n"; !strings.HasPrefix(search, want) {
+		t.Fatalf("search = %q, want prefix %q", search, want)
 	}
 
-	got := s.callTool(t, sid, "mem_get", map[string]any{"id": match["id"]})
+	got := s.callTool(t, sid, "mem_get", map[string]any{"id": id})
 	if got["id"] != id || got["scope"] != "personal" ||
 		got["title"] != args["title"] || got["what"] != args["what"] || got["learned"] != args["learned"] {
 		t.Fatalf("get = %v, want the saved memory %s with personal scope and full body", got, id)
@@ -394,6 +385,24 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 	if _, ok := got["help"]; ok {
 		t.Errorf("get unexpectedly includes help: %v", got)
 	}
+}
+
+// countMemories counts matches in every project, so a write that landed in the
+// wrong one is seen too.
+func countMemories(t *testing.T, s *server, sid, query string) int {
+	t.Helper()
+	isErr, text := s.callToolRaw(t, sid, "mem_search", fmt.Sprintf(`{"query":%q,"all_projects":true}`, query))
+	if isErr {
+		t.Fatalf("mem_search: %s", text)
+	}
+	if strings.HasPrefix(text, "results: 0\n") {
+		return 0
+	}
+	var shown, total int
+	if _, err := fmt.Sscanf(text, "results[%d of %d]", &shown, &total); err != nil {
+		t.Fatalf("mem_search = %q: %v", text, err)
+	}
+	return total
 }
 
 func TestServeE2E_JudgeRelatedLessons(t *testing.T) {
@@ -420,8 +429,8 @@ func TestServeE2E_JudgeRelatedLessons(t *testing.T) {
 	if got := s.callTool(t, sid, "mem_judge", args); got["state"] != "retired" || got["retired"] != old {
 		t.Fatalf("confirmed supersedes = %v, want retired %v", got, old)
 	}
-	if total := s.callTool(t, sid, "mem_corpus", map[string]any{})["total"]; total != float64(1) {
-		t.Errorf("corpus total = %v, want 1", total)
+	if got := countMemories(t, s, sid, "tabs spaces"); got != 1 {
+		t.Errorf("memories after supersedes = %v, want 1", got)
 	}
 }
 
@@ -439,8 +448,8 @@ func TestServeE2E_ProjectBinding(t *testing.T) {
 					t.Fatalf("untrusted project write: %s", text)
 				}
 			}
-			if total := s.callTool(t, s.initSession(t), "mem_corpus", map[string]any{})["total"]; total != float64(0) {
-				t.Fatalf("rejected writes persisted: %v", total)
+			if got := countMemories(t, s, s.initSession(t), "postgres policy"); got != 0 {
+				t.Fatalf("rejected writes persisted: %v", got)
 			}
 		})
 	}

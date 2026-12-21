@@ -33,6 +33,7 @@ Both suites isolate `DROIDS_MEM_DB` and `DROIDS_MEM_HOME` per test.
 |-----|---------|-------|
 | `DROIDS_MEM_DB` | `~/.droids-mem/mem.db` | Always override in tests |
 | `DROIDS_MEM_HOME` | `~/.droids-mem/` | token, pid, log files |
+| `DROIDS_MEM_PROJECT` | Git checkout name | Project the agent tools are bound to; required for HTTP and non-Git hosts |
 | `DROIDS_MEM_MCP_TOKEN` | auto (see state pkg) | Bearer token for `/mcp` |
 | `DROIDS_MEM_MCP_ADDR` | `127.0.0.1:7777` | Bind address (loopback by default; non-loopback logs a plaintext warning) |
 | `DROIDS_MEM_MCP_ENDPOINT` | `/mcp` | `/healthz` + `/identity` always unauthenticated |
@@ -151,10 +152,24 @@ Session retention: on `session_summary` save, delete oldest if > 5 for that `tas
 - `--dry-run` on `save` → structured JSON + exit `10`.
 - Error envelope: `{status, code, field?, message, input?, retryable, suggestion}`.
 
+## Project binding
+
+Agent tools and the prompt hook see one project, chosen by the host, never by a
+tool argument. For stdio and hooks it is the main checkout's lowercase name,
+claimed by the first Git common directory that opens it (`meta` key
+`project.root.<name>`). Existing rows do not block the claim: an upgrade or a
+shared-pool import must never lock users out of their own memories. A second
+same-name repository is refused until the operator runs `droids-mem bind
+--force`, which is CLI-only so an agent cannot grant itself access.
+`store.ProjectSlug` turns names that are not slugs into one (`My App` ->
+`my-app`), and bound agents may pass either form. Operator commands stay strict.
+
 ## MCP contract
 
 9 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root).
 
+- Agents see 8-character memory ids (`store.ShortID`, applied to every tool payload in `toolJSONBounded` and to the prompt hook): a full id costs ~33 tokens, a short one ~13. `mem_get`, `mem_judge` and `supersedes` accept both forms and resolve inside the bound project; an ambiguous one is refused, never guessed. Storage, operator CLI output and `prune` keep full ids.
+- `mem_context` and `mem_search` answer in tables (`store/render.go` over `internal/toon`, shared with the graph): one header per table, all-empty columns dropped, `age_days` instead of a timestamp. The CLI and the other memory tools stay JSON. Tool results are cached once and re-read every turn, so size matters more than count; tool definitions must stay byte-stable, since changing one invalidates the whole cache.
 - `mem_context` mints `session_id` (stateless server — agent stores and reuses it).
 - Tool arguments are validated against each tool's input schema before the handler runs (`WithInputSchemaValidation` + `WithStrictInputSchemaDefault`): unknown keys and fractional integers are rejected as tool errors (`input schema validation failed: ...`); integer fields accept integral encodings (`5`, `5.0`, `5e0`).
 - Auth: `Authorization: Bearer <token>` on every `/mcp` request. Stdio transport (`serve --stdio`) has no port/token — the pipe is private to the spawning host; same tool surface and instructions. Claude Code shows the model only the first 2048 chars of `instructions` (measured), so rules past that never land: keep the numbered core loop in the first 512 chars and the whole string under 2048.

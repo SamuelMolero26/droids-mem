@@ -74,16 +74,24 @@ The four memory kinds are `error_resolution`, `task_pattern`, `user_rule`, and
 
 ### Project binding for agent hosts
 
-For a new Git project, start `serve --stdio` in the checkout. Stdio and the
-prompt hook reserve its lowercase main checkout name for that Git common
-directory. Linked worktrees share the binding. A different repository with
-the same name cannot claim it.
+In a Git repository this is automatic. The first time stdio or the prompt hook
+runs in a checkout, it binds the project named after the main checkout
+(lowercase) to that repository, including memories that already exist. Linked
+worktrees share the binding. Characters a project name cannot hold become `-`,
+so `My App` is `my-app`.
 
-**Existing memories without a workspace binding**, non-Git workspaces and
-same-name collisions require an explicit selection. Set `DROIDS_MEM_PROJECT`
-in that project's host environment and restart the server. Use the existing
-slug to select those memories, or a different slug for an unrelated project.
-The override takes precedence over Git; do not set it globally across repos.
+A different repository with the same name cannot claim it. If the project
+belongs to the other checkout, for example after moving it, take it over and
+restart the agent host:
+
+```sh
+droids-mem bind           # show the binding and its memory count
+droids-mem bind --force   # move the project to this repository
+```
+
+For a non-Git workspace, or a checkout whose name differs from its project
+slug, set `DROIDS_MEM_PROJECT` in that project's host environment and restart
+the server. It takes precedence over Git; do not set it globally across repos.
 
 ```sh
 DROIDS_MEM_PROJECT=billing droids-mem serve --stdio
@@ -92,8 +100,8 @@ DROIDS_MEM_PROJECT=billing droids-mem serve --stdio
 For HTTP, set `DROIDS_MEM_PROJECT` on the daemon. All clients of that daemon
 share its project; use separate stdio processes for different workspaces.
 Without a binding, scoped operations fail and the prompt hook stays silent.
-`mem_corpus` and `mem_search(all_projects=true)` still allow explicit,
-read-only discovery. Neither switches projects or grants `mem_get` access.
+`mem_search(all_projects=true)` still allows explicit, read-only discovery. It
+does not switch projects or grant `mem_get` access.
 CLI and TUI operator commands retain their existing project selection.
 
 ## MCP Tools
@@ -104,7 +112,7 @@ CLI and TUI operator commands retain their existing project selection.
 | `mem_search` | Search memories with BM25 and token-overlap ranking |
 | `mem_context` | Load a two-tier context bundle and mint a session ID |
 | `mem_get` | Fetch one complete memory by ID |
-| `mem_corpus` | Summarize task types, memory kinds, and recent sessions |
+| `mem_corpus` | List the project's recent sessions, each opened with `mem_get` |
 | `mem_judge` | Record whether two related lessons agree, conflict, or one replaces the other |
 | `graph_symbol` | Return one symbol's source, callers, callees, and blast size |
 | `graph_package` | List exported signatures for a package or directory; use `.` for a bounded repository overview |
@@ -181,7 +189,7 @@ droids-mem graph ui
 ## Operations
 
 ```sh
-droids-mem doctor             # Check and repair the memory index
+droids-mem doctor             # Check and repair the index; estimate mem_context tokens
 droids-mem upgrade            # Upgrade a non-Homebrew installation
 brew upgrade droids-mem       # Upgrade a Homebrew installation
 droids-mem serve --help       # Manual HTTP or stdio MCP operation

@@ -249,6 +249,13 @@ func (s *Store) Judge(ctx context.Context, req JudgeRequest) (*JudgeResponse, er
 	default:
 		return nil, &ValidationError{Field: "verdict", Message: "must be one of: compatible, conflicts, supersedes, unsure"}
 	}
+	var err error
+	if req.ID, err = s.resolveID(ctx, "id", req.ID); err != nil {
+		return nil, err
+	}
+	if req.OtherID, err = s.resolveID(ctx, "other_id", req.OtherID); err != nil {
+		return nil, err
+	}
 	conn, err := s.db.Conn(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("acquire conn: %w", err)

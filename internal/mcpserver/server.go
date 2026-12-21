@@ -72,7 +72,7 @@ const serverInstructions = `droids-mem is your memory and code graph. Use it unp
 3. Learned something reusable: mem_save it.
 4. Run ends: mem_save ONE session_summary (what happened, learned, next). A host hook asking you to stage one counts.
 
-MEMORY: reuse the same task_type every session; mem_context without a query shows only recent lessons. Results are previews: mem_get an id for the full body. all_projects=true searches every repo; mem_corpus lists task_types when unsure. Kinds: error_resolution (problem + fix), task_pattern (repeatable approach), user_rule (user correction or preference). Re-saving is deduped. Reuse the first call's session_id.
+MEMORY: reuse the same task_type every session; mem_context without a query shows only recent lessons. Results are previews: mem_get an id for the full body. all_projects=true searches every repo; mem_corpus lists this project's past sessions. Kinds: error_resolution (problem + fix), task_pattern (repeatable approach), user_rule (user correction or preference). Re-saving is deduped. Reuse the first call's session_id.
 
 GRAPH: pass the project root as repo; re-query a stub's qname to expand it; 'to' returns a call path. Python/TS/JS/Swift edges are heuristic; verify critical findings in source.
 

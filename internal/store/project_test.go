@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -21,8 +22,15 @@ func TestProjectBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResolveWorkspace(ctx, "billing", "/unverified"); err == nil {
-		t.Fatal("automatically adopted an unbound legacy project")
+	// Rows saved before binding existed, or imported from a shared pool, open
+	// for the first checkout with that name. A second repository is refused.
+	for _, dir := range []string{"/first", "/first"} {
+		if got, err := s.ResolveWorkspace(ctx, "billing", dir); err != nil || got != "billing" {
+			t.Fatalf("existing project locked: %q, %v", got, err)
+		}
+	}
+	if _, err := s.ResolveWorkspace(ctx, "billing", "/second"); !errors.Is(err, store.ErrProjectBoundElsewhere) {
+		t.Fatalf("same-name repository: %v, want ErrProjectBoundElsewhere", err)
 	}
 	project := s.ForProject("billing")
 	query := store.SearchRequest{Query: "database"}
@@ -76,5 +84,52 @@ func TestProjectBinding(t *testing.T) {
 	}
 	if res, err := s.Counts(ctx); err != nil || res.Total != 2 {
 		t.Fatalf("partially committed replacement: %+v, %v", res, err)
+	}
+}
+
+// A checkout name that is not a slug still gets a project, and an agent that
+// passes the name it sees on disk must not spend a call learning the slug.
+func TestProjectBinding_NormalizesNames(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	for name, want := range map[string]string{
+		"My App": "my-app", ".config": "config", "App (old)": "app-old",
+		"my.app": "my.app", "droids_mem": "droids_mem", // valid names never change
+		"日本語": "", "  ": "",
+	} {
+		got, err := s.ResolveWorkspace(ctx, name, "/repo/"+name)
+		if got != want || (err == nil) != (want != "") {
+			t.Errorf("ResolveWorkspace(%q) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	if _, err := s.ResolveWorkspace(ctx, "my-app", "/other"); !errors.Is(err, store.ErrProjectBoundElsewhere) {
+		t.Errorf("my-app after My App: %v, want ErrProjectBoundElsewhere", err)
+	}
+
+	agent := s.ForProject("My App")
+	rule := userRule("Database policy", "Use SQLite")
+	rule.TaskType = "My App"
+	saved, err := agent.Save(ctx, rule)
+	if err != nil {
+		t.Fatalf("save under the raw name: %v", err)
+	}
+	if m, err := s.GetRow(ctx, saved.ID); err != nil || m.TaskType != "my-app" {
+		t.Fatalf("stored = %+v, %v; want task_type my-app", m, err)
+	}
+	if r, err := agent.Search(ctx, store.SearchRequest{Query: "database", TaskType: "My App"}); err != nil || len(r.Results) != 1 {
+		t.Errorf("search under the raw name: %+v, %v", r, err)
+	}
+	if c, err := agent.Context(ctx, store.ContextRequest{TaskType: "My App"}); err != nil || len(c.UserRules) != 1 {
+		t.Errorf("context under the raw name: %+v, %v", c, err)
+	}
+
+	// Normalizing must not blur two valid names, nor loosen operator saves.
+	rule.TaskType = "my_app"
+	if _, err := agent.Save(ctx, rule); err == nil {
+		t.Error("accepted a different valid project")
+	}
+	rule.TaskType = "My App"
+	if _, err := s.Save(ctx, rule); err == nil {
+		t.Error("operator save accepted a non-slug")
 	}
 }

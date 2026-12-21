@@ -173,11 +173,15 @@ func (e *ValidationError) Error() string {
 }
 
 func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error) {
+	req.TaskType = s.hostTaskType(req.TaskType)
 	scrubReport, err := validate(&req)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.checkProject(req.TaskType); err != nil {
+		return nil, err
+	}
+	if req.Supersedes, err = s.resolveID(ctx, "supersedes", req.Supersedes); err != nil {
 		return nil, err
 	}
 

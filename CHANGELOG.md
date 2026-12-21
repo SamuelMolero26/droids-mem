@@ -8,6 +8,33 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **`mem_corpus` lists only the current project's sessions.** Each carries the
+  `id` that `mem_get` opens. The cross-project counts are gone from this tool,
+  and a host without a project gets `project_unbound`. Use
+  `mem_search(all_projects=true)` to look across projects.
+- **`graph_symbol` no longer lets tests hide production callers.** Test functions
+  used to fill the 50-row cap: a `direction=up depth=3` query on a well-tested
+  function could show 5 of its 36 production callers. Test callers are now
+  reported on one line, by name or by count per file. The `no_tests` option is
+  gone from the MCP tool, and `--no-tests` has no effect.
+- **`transitive_callers` no longer counts the function itself** when it is part of
+  a call cycle.
+- **`mem_context` and `mem_search` answer agents in compact tables.** Field names
+  appear once per table instead of on every row, and age is `age_days` instead of
+  a unix time. With the shorter ids, a default bundle costs 26-39% fewer tokens
+  on four real projects. The CLI still prints JSON. Graph hints are shorter too.
+- **Memory ids shown to agents are 8 characters.** A default `mem_context` bundle
+  is up to 16% smaller in tokens. Every tool still accepts full ids, and an id
+  that matches two memories is refused with both full ids. Stored ids and CLI
+  output are unchanged.
+- **Cross-project search no longer suggests a refused call.** With
+  `all_projects=true`, `mem_search` now says that `mem_get` opens only the bound
+  project's results.
+- **Existing memories open by default after the project-isolation upgrade.** The
+  first Git checkout with a project's name claims it, whether or not it already
+  has memories. A second repository with the same name is refused; the new
+  `droids-mem bind --force` moves the project to it. Folder names such as
+  `My App` map to a valid project (`my-app`), and agents may pass either form.
 - **Related lessons work beyond English.** They are matched on character
   trigrams of `title` and `learned`, measured against the shorter of the two,
   so other scripts, word forms and long rewrites are found. Search re-ranking
@@ -26,6 +53,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first open (schema v12); no row is removed.
 
 ### Added
+- **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
+  one default `mem_context` call adds, per tier, for the five costliest projects,
+  and warns above 10,000.
+- **The TUI can filter by project.** Pressing `p` opens a picker over all
+  projects in the corpus: scroll with the arrows or type to filter, `enter`
+  selects, `esc` cancels. It applies in both list and live search; the active
+  project shows as a chip by the search box and `esc` clears it like the scope
+  filter. Recent sessions no longer get displaced by other projects' newer rows.
 - **Swift repos now get a code graph.** `.swift` files are indexed by the
   syntactic mapper tier alongside Python/TS/JS: types, protocols, methods,
   initializers, extensions (nested under the extended type) and member

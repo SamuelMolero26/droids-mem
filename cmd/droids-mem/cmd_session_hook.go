@@ -151,30 +151,40 @@ func newSessionHookCmd(a *app) *cobra.Command {
 // Linked worktrees share the main checkout's common .git directory.
 func workspaceProject(ctx context.Context, s *store.Store, cwd string) string {
 	if project := os.Getenv("DROIDS_MEM_PROJECT"); project != "" {
-		return strings.ToLower(strings.TrimSpace(project))
+		return store.ProjectSlug(project)
 	}
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
-	cmd.Dir = cwd
-	out, err := cmd.Output()
-	if err != nil {
+	name, common, ok := gitWorkspace(ctx, cwd)
+	if !ok {
 		return ""
 	}
-	root, common, ok := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
-	if !ok || !filepath.IsAbs(root) || !filepath.IsAbs(common) {
-		return ""
-	}
-	common, err = filepath.EvalSymlinks(common)
-	if err != nil {
-		return ""
-	}
-	if filepath.Base(common) == ".git" {
-		root = filepath.Dir(common)
-	}
-	project, err := s.ResolveWorkspace(ctx, filepath.Base(root), common)
+	project, err := s.ResolveWorkspace(ctx, name, common)
 	if err != nil {
 		return ""
 	}
 	return project
+}
+
+// gitWorkspace names the main checkout containing cwd and its canonical Git
+// common directory.
+func gitWorkspace(ctx context.Context, cwd string) (name, common string, ok bool) {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+	cmd.Dir = cwd
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", false
+	}
+	root, common, ok := strings.Cut(strings.TrimSuffix(string(out), "\n"), "\n")
+	if !ok || !filepath.IsAbs(root) || !filepath.IsAbs(common) {
+		return "", "", false
+	}
+	common, err = filepath.EvalSymlinks(common)
+	if err != nil {
+		return "", "", false
+	}
+	if filepath.Base(common) == ".git" {
+		root = filepath.Dir(common)
+	}
+	return filepath.Base(root), common, true
 }
 
 func writeHookRelevance(w io.Writer, results []store.SearchResult) {
@@ -184,7 +194,7 @@ func writeHookRelevance(w io.Writer, results []store.SearchResult) {
 	var b strings.Builder
 	b.WriteString("Possibly relevant project memories. Open with mem_get if helpful.\n")
 	for _, r := range results {
-		fmt.Fprintf(&b, "- %s [%s] %s%s\n", r.ID, r.Kind, r.Title, conflictNote(r))
+		fmt.Fprintf(&b, "- %s [%s] %s%s\n", store.ShortID(r.ID), r.Kind, r.Title, conflictNote(r))
 	}
 	_, _ = io.WriteString(w, b.String())
 }
@@ -193,7 +203,11 @@ func conflictNote(r store.SearchResult) string {
 	if len(r.ConflictsWith) == 0 {
 		return ""
 	}
-	return " (conflicts with " + strings.Join(r.ConflictsWith, ", ") + ")"
+	ids := make([]string, len(r.ConflictsWith))
+	for i, id := range r.ConflictsWith {
+		ids[i] = store.ShortID(id)
+	}
+	return " (conflicts with " + strings.Join(ids, ", ") + ")"
 }
 
 func emitGraphContext(w io.Writer, event string) {
