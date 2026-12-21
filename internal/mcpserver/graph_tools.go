@@ -32,7 +32,6 @@ type graphSymbolArgs struct {
 	Direction string  `json:"direction,omitempty"`
 	Depth     float64 `json:"depth,omitempty"`
 	NoSource  bool    `json:"no_source,omitempty"`
-	NoTests   bool    `json:"no_tests,omitempty"`
 	To        string  `json:"to,omitempty"`
 }
 
@@ -55,8 +54,6 @@ func graphSymbolToolDef() mcp.Tool {
 			mcp.Description("Return the call path to this symbol.")),
 		mcp.WithBoolean("no_source",
 			mcp.Description("Omit the source body.")),
-		mcp.WithBoolean("no_tests",
-			mcp.Description("Drop test callers.")),
 	)
 }
 
@@ -70,7 +67,6 @@ func graphSymbolHandler(gm *graph.Manager) func(context.Context, mcp.CallToolReq
 			Depth:     int(a.Depth),
 			To:        a.To,
 			NoSource:  a.NoSource,
-			NoTests:   a.NoTests,
 		})
 		if err != nil {
 			return graphToolErr(err), nil

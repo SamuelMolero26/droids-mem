@@ -72,8 +72,8 @@ func TestE2E_StrictToolArgs(t *testing.T) {
 		if !isErr || !strings.Contains(text, "dryRun") {
 			t.Errorf("isError=%v text=%q, want a tool error naming dryRun", isErr, text)
 		}
-		if total := s.callTool(t, sid, "mem_corpus", map[string]any{})["total"]; total != float64(0) {
-			t.Errorf("corpus total = %v after rejected save, want 0", total)
+		if got := countMemories(t, s, sid, "misspelled preview"); got != 0 {
+			t.Errorf("memories after rejected save = %v, want 0", got)
 		}
 	})
 
