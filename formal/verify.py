@@ -22,6 +22,9 @@ REQUIRED = {
         "TestRecallBenchmark",
         "TestEval_SearchMetrics",
     },
+    "internal/graph": {
+        "TestGraph_LeanCallers",
+    },
     "cmd/droids-mem": {
         "TestRecall_LeanGate",
         "TestRecall_LeanSelection",

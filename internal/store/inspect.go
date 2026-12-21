@@ -253,6 +253,10 @@ func (s *Store) Counts(ctx context.Context) (*CountsResponse, error) {
 // Get re-reads after recording so the response includes the updated expand
 // signal (expand_count and last_expanded_at reflect the just-made increment).
 func (s *Store) Get(ctx context.Context, id string) (*Memory, error) {
+	id, err := s.resolveID(ctx, "id", id)
+	if err != nil {
+		return nil, err
+	}
 	m, err := s.GetRow(ctx, id)
 	if err != nil || m == nil {
 		return m, err

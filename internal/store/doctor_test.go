@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"github.com/samuelmolero26/droids-mem/internal/db"
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -256,12 +255,8 @@ func TestDoctor_ReportsContextTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle.TrimForAgent()
-	b, err := json.Marshal(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := costs[0].Total, len(b)*10/23; got != want {
+	b := store.RenderContext("", bundle, time.Now())
+	if got, want := costs[0].Total, len(b)*10/24; got != want {
 		t.Errorf("total = %d, want %d for %d bytes", got, want, len(b))
 	}
 	if c := costs[0]; c.Browse == 0 || c.Always <= c.Browse || c.Always+c.Browse > c.Total {

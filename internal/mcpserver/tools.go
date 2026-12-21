@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
+	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -147,7 +147,7 @@ type searchArgs struct {
 
 func searchToolDef() mcp.Tool {
 	return mcp.NewTool("mem_search",
-		mcp.WithDescription("Search lessons mid-run, on a topic shift or a gap. Returns previews; mem_get an id for the body. authored_at is unix seconds: verify old lessons."),
+		mcp.WithDescription("Search lessons mid-run, on a topic shift or a gap. Returns previews; mem_get an id for the body. Verify lessons with a high age_days."),
 		mcp.WithString("query", mcp.Required(),
 			mcp.Description("Search phrase.")),
 		mcp.WithString("task_type",
@@ -181,7 +181,7 @@ func searchHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, s
 		if a.AllProjects {
 			help = "mem_get opens only the bound project's results"
 		}
-		return toolJSON(store.ToCompactSearchResponse(resp, help))
+		return mcp.NewToolResultText(store.RenderSearch(store.ToCompactSearchResponse(resp, help), a.AllProjects, time.Now())), nil
 	}
 }
 
@@ -192,14 +192,6 @@ type contextArgs struct {
 	Query     string `json:"query,omitempty"`
 	Mode      string `json:"mode,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
-}
-
-// contextEnvelope augments store.ContextResponse with the session_id the agent
-// should thread through subsequent mem_save calls in this Run. See ADR 0003 —
-// hybrid agent-owned session ownership.
-type contextEnvelope struct {
-	SessionID string                 `json:"session_id"`
-	Context   *store.ContextResponse `json:"context"`
 }
 
 func contextToolDef() mcp.Tool {
@@ -233,17 +225,11 @@ func contextHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, 
 		if sid == "" {
 			sid = "sess_" + ulid.Make().String()
 		}
-		if resp.StubbedCount > 0 {
-			resp.Help = []string{"Call mem_get with a returned stub id to read the full body"}
+		text := store.RenderContext(sid, resp, time.Now())
+		if len(text) > store.MaxContextResponseBytes {
+			return toolErr(fmt.Errorf("encoded response exceeds %d-byte transport budget", store.MaxContextResponseBytes)), nil
 		}
-		if resp.OmittedCount > 0 {
-			resp.Help = append(resp.Help, "Call mem_search for omitted memories, then mem_get with a result id")
-		}
-		resp.TrimForAgent()
-		return toolJSONBounded(
-			contextEnvelope{SessionID: sid, Context: resp},
-			store.MaxContextResponseBytes,
-		)
+		return mcp.NewToolResultText(text), nil
 	}
 }
 
@@ -335,18 +321,11 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 // ---------- helpers ----------
 
 func toolJSON(v any) (*mcp.CallToolResult, error) {
-	return toolJSONBounded(v, math.MaxInt)
-}
-
-func toolJSONBounded(v any, maxBytes int) (*mcp.CallToolResult, error) {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return nil, fmt.Errorf("marshal response: %w", err)
 	}
-	if len(b) > maxBytes {
-		return toolErr(fmt.Errorf("encoded response exceeds %d-byte transport budget", maxBytes)), nil
-	}
-	return mcp.NewToolResultText(string(b)), nil
+	return mcp.NewToolResultText(string(store.ShortenIDs(b))), nil
 }
 
 // toolErr wraps store errors (validation + runtime) as MCP tool errors so the

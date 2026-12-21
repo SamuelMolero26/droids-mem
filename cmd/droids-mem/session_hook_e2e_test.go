@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/samuelmolero26/droids-mem/internal/state"
+
+	"github.com/samuelmolero26/droids-mem/internal/store"
 )
 
 func TestE2E_HookGraphContext(t *testing.T) {
@@ -213,12 +215,12 @@ func TestE2E_HookUserPromptSubmitInjects(t *testing.T) {
 		t.Fatalf("same basename leaked project memories: %q", got)
 	}
 	out := submit(nested, "cc-linked")
-	for _, want := range []string{relevant.ID, title, "[error_resolution]", "mem_get"} {
+	for _, want := range []string{store.ShortID(relevant.ID), title, "[error_resolution]", "mem_get"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("hook output missing %q: %s", want, out)
 		}
 	}
-	for _, unwanted := range []string{learned, unrelated.ID, otherTitle} {
+	for _, unwanted := range []string{learned, relevant.ID, store.ShortID(unrelated.ID), otherTitle} {
 		if strings.Contains(out, unwanted) {
 			t.Errorf("hook output includes %q: %s", unwanted, out)
 		}
