@@ -87,23 +87,6 @@ type ContextResponse struct {
 	Help []string `json:"help,omitempty"`
 }
 
-// TrimForAgent drops ranking and telemetry fields: they cost an agent tokens
-// and inform nothing.
-func (r *ContextResponse) TrimForAgent() {
-	trim := func(m *ContextMemory) {
-		m.Tier, m.CreatedAt, m.ExpandCount, m.LastExpandedAt = "", 0, 0, 0
-	}
-	if r.LastSession != nil {
-		trim(r.LastSession)
-	}
-	for i := range r.UserRules {
-		trim(&r.UserRules[i])
-	}
-	for i := range r.Browse {
-		trim(&r.Browse[i])
-	}
-}
-
 func (s *Store) Context(ctx context.Context, req ContextRequest) (*ContextResponse, error) {
 	taskType := s.hostTaskType(req.TaskType)
 	if err := s.checkProject(taskType); err != nil {

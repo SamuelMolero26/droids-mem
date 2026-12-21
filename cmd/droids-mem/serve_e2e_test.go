@@ -319,13 +319,10 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Fatalf("mem_save scope description must name 'personal' as default; got %q", desc)
 	}
 
-	ctxResp := s.callTool(t, sid, "mem_context", map[string]any{"task_type": "smoke"})
-	minted, _ := ctxResp["session_id"].(string)
-	if !strings.HasPrefix(minted, "sess_") {
-		t.Fatalf("expected session_id with sess_ prefix, got %q", minted)
-	}
-	if _, ok := ctxResp["context"].(map[string]any); !ok {
-		t.Fatalf("mem_context envelope missing 'context' field; got %v", ctxResp)
+	_, bundle := s.callToolRaw(t, sid, "mem_context", `{"task_type":"smoke"}`)
+	minted := strings.TrimSuffix(strings.TrimPrefix(bundle, "session_id: "), "\nno lessons yet")
+	if !strings.HasPrefix(minted, "sess_") || strings.ContainsAny(minted, " \n") {
+		t.Fatalf("mem_context = %q, want a session_id and an empty bundle", bundle)
 	}
 
 	args := map[string]any{
@@ -375,17 +372,12 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 		t.Errorf("memories after rejected save = %v, want exactly the one saved", got)
 	}
 
-	search := s.callTool(t, sid, "mem_search", map[string]any{"query": "smoke", "task_type": "smoke"})
-	results, _ := search["results"].([]any)
-	if search["total"] != float64(1) || len(results) != 1 {
-		t.Fatalf("search = %v, want one matching memory", search)
-	}
-	match, _ := results[0].(map[string]any)
-	if match["id"] != id || match["learned_preview"] != args["learned"] {
-		t.Fatalf("search result = %v, want ID %s and preview %q", match, id, args["learned"])
+	_, search := s.callToolRaw(t, sid, "mem_search", `{"query":"smoke","task_type":"smoke"}`)
+	if want := "results[1 of 1]{id,kind,title,learned_preview,age_days}:\n  " + id + ",task_pattern,smoke save,omitted scope must persist as personal,0\n"; !strings.HasPrefix(search, want) {
+		t.Fatalf("search = %q, want prefix %q", search, want)
 	}
 
-	got := s.callTool(t, sid, "mem_get", map[string]any{"id": match["id"]})
+	got := s.callTool(t, sid, "mem_get", map[string]any{"id": id})
 	if got["id"] != id || got["scope"] != "personal" ||
 		got["title"] != args["title"] || got["what"] != args["what"] || got["learned"] != args["learned"] {
 		t.Fatalf("get = %v, want the saved memory %s with personal scope and full body", got, id)
@@ -399,11 +391,18 @@ func TestServeE2E_SaveRoundTrip(t *testing.T) {
 // wrong one is seen too.
 func countMemories(t *testing.T, s *server, sid, query string) int {
 	t.Helper()
-	total, ok := s.callTool(t, sid, "mem_search", map[string]any{"query": query, "all_projects": true})["total"].(float64)
-	if !ok {
-		t.Fatal("mem_search returned no total")
+	isErr, text := s.callToolRaw(t, sid, "mem_search", fmt.Sprintf(`{"query":%q,"all_projects":true}`, query))
+	if isErr {
+		t.Fatalf("mem_search: %s", text)
 	}
-	return int(total)
+	if strings.HasPrefix(text, "results: 0\n") {
+		return 0
+	}
+	var shown, total int
+	if _, err := fmt.Sscanf(text, "results[%d of %d]", &shown, &total); err != nil {
+		t.Fatalf("mem_search = %q: %v", text, err)
+	}
+	return total
 }
 
 func TestServeE2E_JudgeRelatedLessons(t *testing.T) {

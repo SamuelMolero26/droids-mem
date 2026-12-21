@@ -23,7 +23,7 @@ const (
 	// re-query with, never a specific invocation ("graph_symbol" vs
 	// "droids-mem graph symbol"). The agent already holds the surface it just
 	// called; the qname is the only missing payload and it is in the rows.
-	expandHint    = "neighbors are signatures only; re-query a neighbor's exact qname to see its body"
+	expandHint    = "re-query a neighbor's qname for its body"
 	ambiguousHint = "multiple symbols share that name; re-query with one of the qnames in matches"
 	searchHint    = "no exact symbol match; these are the closest by relevance — re-query with one qname from matches for its full body, callers, and callees"
 	maxSeeds      = 10  // search-fallback menu size
@@ -46,8 +46,8 @@ const (
 	// path that does carry the answer: a type WITH methods points at them
 	// (blastTypeHint); a const/var or a method-less type has no call-graph handle
 	// at all, so its uses are reference-level and unindexed (blastRefHint).
-	blastTypeHint = "transitive_callers is a call-edge metric (func/method); for a type, query its methods with direction=up to gauge dependents"
-	blastRefHint  = "transitive_callers is a call-edge metric (func/method); this symbol has no call edges, and reference-level usage is not indexed"
+	blastTypeHint = "transitive_callers covers funcs and methods only; for a type, query its methods with direction=up"
+	blastRefHint  = "transitive_callers covers funcs and methods only; uses of this symbol are not indexed, so grep for them"
 	// implementers ARE the blast radius of a method-signature change on an
 	// interface — the exact must-update set (issue #48), not the call-edge
 	// closure. Scoped so implementers_total:0 reads as "no REPO implementer",
@@ -57,14 +57,14 @@ const (
 	// retained slice is same-package-first then alphabetical — a partial slice,
 	// NOT the closest callers. callers_total/callees_total carry the real count
 	// (depth=1 only). Redirect: narrow with direction+depth=1 or graph_package.
-	truncatedHint = "neighbor list is a partial slice at the cap (see *_total), not the closest — narrow with a single direction at depth=1, or graph_package"
+	truncatedHint = "neighbor list is a partial slice (see *_total), not the closest; narrow with one direction at depth=1, or graph_package"
 	// rebuildingHint is attached only when a row is changed: an answer drawn
 	// from untouched files is current and needs no wait.
-	rebuildingHint = "rows marked changed come from files edited since indexing and may be out of date; a rebuild is running — use graph_build_wait to block until ready, or retry"
+	rebuildingHint = "rows marked changed may be out of date; graph_build_wait, then retry"
 	// additionsHint covers what no row flag can: a caller or implementer added
 	// in a changed file is absent until the rebuild lands, even when every
 	// returned row is from an untouched file. %d is ChangedFilesTotal.
-	additionsHint = "%d file(s) changed since indexing, so callers/implementers added there may be missing and rows marked changed may be out of date; a rebuild is running — graph_build_wait gives complete lists"
+	additionsHint = "%d file(s) changed since indexing: callers added there may be missing and rows marked changed out of date; graph_build_wait, then retry for complete lists"
 	// carriedHint names WHICH half of a carried answer is degraded. Carried
 	// alone is a bare fact, and the safe reading of a bare fact is to distrust
 	// the whole response — which discards a freshly-analyzed caller list, the
@@ -79,7 +79,7 @@ const (
 	// the later truncatedHint append — see the ordered chain comment in
 	// Symbol() (design D5/D7). Attached only when Precision == "syntactic";
 	// a "resolved" (Go) answer needs no caveat.
-	syntacticHint = "this symbol is mapper-tier (non-Go): its callers/callees are syntactically resolved from names and lexical containment, not type-checked — treat an ambiguous call site's candidates as approximate, not exact"
+	syntacticHint = "non-Go symbol: callers/callees are matched by name, not type-checked; treat them as approximate"
 	// directiveHints surface Next.js file-level pragmas that sit outside
 	// OutlineSymbol.Range (P3). Detected by detectDirective's walk of the
 	// JavaScript directive prologue (mapper_scan.go) and persisted to
@@ -106,7 +106,6 @@ type SymbolRequest struct {
 	Depth     int    // 1..maxDepth, default 1
 	To        string // optional path target
 	NoSource  bool   // omit the symbol's source body
-	NoTests   bool   // drop _test.go neighbors from rows (counts still reported)
 	// NoBuild answers from the graph already on disk and never builds or
 	// rebuilds; an unindexed repo is ErrNotFound. Read-only viewers set it.
 	NoBuild bool
@@ -189,6 +188,10 @@ type SymbolResponse struct {
 	// these response-level scalars.
 	CallersInTests      int `json:"callers_in_tests,omitempty"`
 	CallersViaInterface int `json:"callers_via_interface,omitempty"`
+	// TestCallers are the direct callers in _test.go files. They are kept out
+	// of Callers so they cannot use up the cap, unless the queried symbol is
+	// itself in a test file.
+	TestCallers []Neighbor `json:"test_callers,omitempty"`
 	// Carried reports whether the queried symbol's package rode on
 	// carried-forward edges in the most recent build (its package is in the
 	// build's carried_units set) — a partial-index honesty signal distinct
@@ -482,7 +485,7 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 	var upTrunc, downTrunc bool
 	var callersTotal int // true depth=1 caller total, from callerSplit
 	if dir == "up" || dir == "both" {
-		resp.Callers, upTrunc, err = bfsNeighbors(ctx, conn, id, "up", depth, info.Package, req.NoTests)
+		resp.Callers, resp.TestCallers, upTrunc, err = callers(ctx, conn, id, depth, info.Package, info.File)
 		if err != nil {
 			return nil, err
 		}
@@ -499,7 +502,7 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 		}
 	}
 	if dir == "down" || dir == "both" {
-		resp.Callees, downTrunc, err = bfsNeighbors(ctx, conn, id, "down", depth, info.Package, req.NoTests)
+		resp.Callees, downTrunc, err = bfsNeighbors(ctx, conn, id, "down", depth, info.Package, false)
 		if err != nil {
 			return nil, err
 		}
@@ -509,10 +512,8 @@ func (m *Manager) symbol(ctx context.Context, req SymbolRequest) (*SymbolRespons
 	// The caller total is already in hand: upTrunc implies the up branch ran,
 	// so callerSplit counted exactly the same distinct callers.
 	if upTrunc && depth == 1 {
-		resp.CallersTotal = callersTotal
-		if req.NoTests {
-			resp.CallersTotal -= resp.CallersInTests // rows exclude tests; keep the total comparable
-		}
+		// TestCallers are not rows; keep the total comparable with the list.
+		resp.CallersTotal = callersTotal - len(resp.TestCallers)
 	}
 	if downTrunc && depth == 1 {
 		if resp.CalleesTotal, err = calleeCount(ctx, conn, id); err != nil {
@@ -550,6 +551,30 @@ func callerSplit(ctx context.Context, conn *sql.DB, id int64) (total, inTests, v
 		FROM edges e JOIN symbols s ON s.id = e.caller
 		WHERE e.callee = ?`, id).Scan(&total, &inTests, &viaInterface)
 	return total, inTests, viaInterface, err
+}
+
+// callers returns the caller rows of the symbol in file, and its direct test
+// callers apart so they cannot use up the cap. A symbol in a test file keeps its
+// test callers as rows. The policy is specified and proved in
+// formal/lean/CallerWalk.lean; change both together.
+func callers(ctx context.Context, conn *sql.DB, id int64, depth int, pkg, file string) (rows, tests []Neighbor, truncated bool, err error) {
+	apart := !strings.HasSuffix(file, "_test.go")
+	rows, truncated, err = bfsNeighbors(ctx, conn, id, "up", depth, pkg, apart)
+	if err == nil && apart {
+		tests, err = testCallers(ctx, conn, id)
+	}
+	return rows, tests, truncated, err
+}
+
+// testCallers lists id's direct callers in _test.go files.
+func testCallers(ctx context.Context, conn *sql.DB, id int64) ([]Neighbor, error) {
+	rows, err := conn.QueryContext(ctx, `SELECT DISTINCT s.qname, s.kind, s.signature, s.file, s.line
+		FROM edges e JOIN symbols s ON s.id = e.caller
+		WHERE e.callee = ? AND `+testFileOf("s")+` ORDER BY s.file, s.qname`, id) // #nosec G202 -- fixed predicate
+	if err != nil {
+		return nil, err
+	}
+	return scanNeighbors(rows)
 }
 
 // findSymbol resolves a name to symbol stubs: exact qname first, then short
@@ -627,8 +652,9 @@ func ftsQuery(s string) string {
 	return strings.Join(terms, " OR ")
 }
 
-// transitiveCallers counts distinct symbols that transitively call id (up-
-// closure), cycle-safe (UNION dedupes), and bounded by blastCap so a hot
+// transitiveCallers counts distinct other symbols that transitively call id
+// (up-closure; in a cycle id reaches itself and is not counted), cycle-safe
+// (UNION dedupes), and bounded by blastCap so a hot
 // symbol on a big graph can't churn — the outer LIMIT stops the lazy CTE early.
 func transitiveCallers(ctx context.Context, conn *sql.DB, id int64) (int, error) {
 	var n int
@@ -638,7 +664,7 @@ func transitiveCallers(ctx context.Context, conn *sql.DB, id int64) (int, error)
 			UNION
 			SELECT e.caller FROM edges e JOIN up ON e.callee = up.sym
 		)
-		SELECT COUNT(*) FROM (SELECT sym FROM up LIMIT ?)`, id, blastCap).Scan(&n)
+		SELECT COUNT(*) FROM (SELECT sym FROM up WHERE sym <> ? LIMIT ?)`, id, id, blastCap).Scan(&n)
 	return n, err
 }
 
@@ -742,20 +768,15 @@ func bfsNeighbors(ctx context.Context, conn *sql.DB, start int64, dir string, de
 func neighborLevel(ctx context.Context, conn *sql.DB, from, to string, frontier []int64, seen map[int64]bool,
 	out *[]Neighbor, depth int, startPkg string, noTests bool) (next []int64, truncated bool, err error) {
 
-	// ORDER BY is_test first: a same-package _test.go caller must NOT outrank a
-	// cross-package production caller, or the cap can show zero production
-	// callers and an agent wrongly concludes a signature change is test-only.
-	// (s.package != ?) then puts same-package neighbors first within each
-	// is_test group (0 < 1), so the cap keeps the closest, then qname. The
-	// escaped LIKE avoids misclassifying a literal underscore (e.g.
-	// "helpertest.go") as a wildcard match. The startPkg arg trails the
-	// frontier IN placeholders — positional order must match (issue #49).
-	// noTests filters at the row source so the cap is spent on production
-	// neighbors only; its arg sits between the IN list and startPkg.
+	// Same-package neighbors sort first so the cap keeps the closest (issue
+	// #49), then qname. noTests filters at the row source, so the cap is spent
+	// on production neighbors only: an agent shown just tests would wrongly
+	// conclude that a signature change is test-only. Args follow placeholder
+	// order: the frontier, noTests, startPkg.
 	rows, err := conn.QueryContext(ctx, fmt.Sprintf(`SELECT DISTINCT s.id, s.qname, s.kind, s.signature, s.file, s.line
 		FROM edges e JOIN symbols s ON s.id = e.%s
 		WHERE e.%s IN (%s) AND (NOT ? OR NOT %s)
-		ORDER BY (%[4]s), (s.package != ?), s.qname`, to, from, placeholders(len(frontier)), testFileOf("s")),
+		ORDER BY (s.package != ?), s.qname`, to, from, placeholders(len(frontier)), testFileOf("s")),
 		append(idArgs(frontier), noTests, startPkg)...)
 	if err != nil {
 		return nil, false, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -96,27 +97,17 @@ func TestContextHandler_BrowseDisclosesGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var env contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, res)), &env); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if len(env.Context.Browse) == 0 {
-		t.Fatal("want browse-tier stub, got none")
-	}
-	if len(env.Context.Help) != 1 || !strings.Contains(env.Context.Help[0], "mem_get") {
-		t.Errorf("browse help = %v, want mem_get disclosure", env.Context.Help)
+	got := okText(t, res)
+	if !strings.Contains(got, "error_resolution[1]{id,title,snippet,age_days}:") || !strings.Contains(got, "\nhelp: mem_get") {
+		t.Errorf("bundle = %q, want a browse table and mem_get disclosure", got)
 	}
 
 	empty, err := contextHandler(st)(context.Background(), mcp.CallToolRequest{}, contextArgs{TaskType: "helpctx-empty"})
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var emptyEnv contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, empty)), &emptyEnv); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if len(emptyEnv.Context.Help) != 0 {
-		t.Errorf("empty browse help = %v, want none", emptyEnv.Context.Help)
+	if got := okText(t, empty); !strings.HasSuffix(got, "\nno lessons yet") {
+		t.Errorf("empty bundle = %q, want an explicit empty state without help", got)
 	}
 }
 
@@ -126,12 +117,8 @@ func TestContextHandler_MintsSessionID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var env contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, res)), &env); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if env.SessionID == "" || env.Context == nil {
-		t.Fatalf("want session_id + context, got %+v", env)
+	if got := okText(t, res); !regexp.MustCompile(`^session_id: sess_[0-9A-Z]{26}\n`).MatchString(got) {
+		t.Fatalf("bundle = %q, want a minted session_id first", got)
 	}
 }
 
@@ -154,18 +141,9 @@ func TestContextHandler_StubbedSessionDisclosesGetWithoutBrowse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("handler err: %v", err)
 	}
-	var env contextEnvelope
-	if err := json.Unmarshal([]byte(okText(t, res)), &env); err != nil {
-		t.Fatalf("payload not JSON: %v", err)
-	}
-	if len(env.Context.Browse) != 0 || env.Context.LastSession == nil {
-		t.Fatalf("unexpected refresh shape: %+v", env.Context)
-	}
-	if env.Context.LastSession.Learned != "" || env.Context.StubbedCount != 1 {
-		t.Fatalf("legacy session was not stubbed: %+v", env.Context.LastSession)
-	}
-	if len(env.Context.Help) != 1 || !strings.Contains(env.Context.Help[0], "mem_get") {
-		t.Fatalf("stubbed session help = %v, want mem_get disclosure", env.Context.Help)
+	got := okText(t, res)
+	if !strings.Contains(got, "last_session[1]{id,title,age_days}:\n  00000001,Legacy summary,") || !strings.Contains(got, "\nhelp: mem_get") {
+		t.Fatalf("bundle = %q, want the session as a stub with mem_get disclosure", got)
 	}
 }
 
@@ -277,12 +255,8 @@ func TestCrossProjectSearch_HintMatchesGetAccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var resp store.SearchCompactResponse
-	if err := json.Unmarshal([]byte(okText(t, res)), &resp); err != nil {
-		t.Fatal(err)
-	}
-	if len(resp.Results) != 1 || len(resp.Help) != 1 || !strings.Contains(resp.Help[0], "only the bound project") {
-		t.Fatalf("cross-project search = %+v, want a hint limiting mem_get to the bound project", resp)
+	if got := okText(t, res); !strings.HasPrefix(got, "results[1 of 1]{id,task_type,") || !strings.Contains(got, "only the bound project") {
+		t.Fatalf("cross-project search = %q, want the project named and mem_get limited to the bound one", got)
 	}
 
 	res, err = getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: foreign.ID})
