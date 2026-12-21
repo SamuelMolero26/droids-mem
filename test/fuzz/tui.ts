@@ -16,6 +16,12 @@ type Obs = {
   projectDetailMismatch: boolean;
   kindMismatch: boolean;
   scopeMismatch: boolean;
+  listEmpty: boolean;
+  picking: boolean;
+  projectChip: boolean;
+  pickerMisfit: boolean;
+  pickerCursorLost: boolean;
+  pickerFilterWrong: boolean;
 };
 
 let typed = "";
@@ -30,6 +36,13 @@ let projBad = 0;
 let projDetailBad = 0;
 let kindBad = 0;
 let scopeBad = 0;
+let listBlanks = 0;
+let hadChip = false;
+let emptySince = 0;
+let reloaded = false;
+let pickerMisfits = 0;
+let cursorBad = 0;
+let filterBad = 0;
 
 const obs = extract((s): Obs => {
   const action = s.lastAction;
@@ -38,39 +51,45 @@ const obs = extract((s): Obs => {
   const { rows, columns } = s.grid.size;
   const text: string[] = [];
   for (let i = 0; i < rows; i++) text.push(s.grid.rowText(i));
-  const running = rows >= 30 && columns >= 90 && text.join("\n").includes("KINDS");
+  const sized = rows >= 30 && columns >= 90;
+  const running = sized && text.join("\n").includes("KINDS");
+  // The project picker replaces the panes but keeps the header, search row and
+  // footer, so the frame checks use `framed` and the pane checks `running`.
+  const pickerTop = sized ? text.findIndex((row) => /│ +Select project +│/.test(row)) : -1;
+  const picking = pickerTop >= 0;
+  const framed = running || picking;
 
   const m = /(\d+) memories/.exec(text[0] ?? "");
-  const total = running && m ? Number(m[1]) : null;
+  const total = framed && m ? Number(m[1]) : null;
   if (total !== null && lastTotal !== null) lost += Math.max(0, lastTotal - total);
   // A small screen hides the count; do not compare across the gap.
-  lastTotal = running ? (total ?? lastTotal) : null;
+  lastTotal = framed ? (total ?? lastTotal) : null;
 
   // Every row lost needs its own ctrl+d, y. The prompt itself may never be
   // drawn when both keys arrive in one frame, so count keys, not prompts.
   const confirmed = (typed.match(/\x04[yY]/g) ?? []).length;
   // A state can be sampled mid-redraw, so only a lasting absence counts. A
   // time-bounded eventually() would be satisfied by the next resize instead.
-  headerless = running && !(text[0] ?? "").includes("droids") ? headerless + 1 : 0;
+  headerless = framed && !(text[0] ?? "").includes("droids") ? headerless + 1 : 0;
   // Checked per row, not only through the header: the layout has one spare row,
   // so a single wrapped row does not push the header off.
   const divider = (row: string) => /^─{20}/.test(row);
   const below = text.slice(text.findLastIndex(divider) + 1).filter((row) => row.trim() !== "");
   const top = text.findIndex(divider);
-  searchWraps = running && top > 2 ? searchWraps + 1 : 0;
-  footerWraps = running && below.length > 1 ? footerWraps + 1 : 0;
+  searchWraps = framed && top > 2 ? searchWraps + 1 : 0;
+  footerWraps = framed && below.length > 1 ? footerWraps + 1 : 0;
 
   // After a resize the frame must fill the new window: dividers as wide as it
   // is, footer on the last or (spare row) second to last row.
   const width = (text[top] ?? "").trimEnd().length;
   const last = text.findLastIndex((row) => row.trim() !== "");
-  misfits = running && (width !== columns || last < rows - 2) ? misfits + 1 : 0;
+  misfits = framed && (width !== columns || last < rows - 2) ? misfits + 1 : 0;
 
   // Pane geometry from layout(): 26-column sidebar, detail gets 34% of the rest.
   const left = columns - Math.floor(((columns - 26) * 34) / 100) + 1;
   let detail = "";
   for (let i = 4; running && i < rows - 5; i++) {
-    detail += s.grid.row(i).slice(left, columns - 1).map((c) => c.contents).join("");
+    detail += s.grid.row(i).slice(left, columns - 1).map((c) => c.contents).join("") + "\n";
   }
   blanks = running && detail.trim() === "" ? blanks + 1 : 0;
 
@@ -109,7 +128,8 @@ const obs = extract((s): Obs => {
   // list check's blind spot: the list may reload while detailGen lags).
   let detailForeign = false;
   if (running && chip) {
-    const slug = /\btask(\d)\b/g;
+    // The chip's padding follows the slug unless the pane edge cut it short.
+    const slug = /\btask(\d+) /g;
     let m: RegExpExecArray | null;
     while ((m = slug.exec(detail)) !== null) {
       if (`task${m[1]}` !== chip[1]) detailForeign = true;
@@ -148,6 +168,49 @@ const obs = extract((s): Obs => {
   }
   scopeBad = running && scopeChip && searchEmpty && scopeWrong ? scopeBad + 1 : 0;
 
+  // With kind, scope and search off the list must show rows: a project the
+  // filter can name has memories. Emptying the search box reloads only after a
+  // debounce, so wait that out; dropping the project filter reloads at once.
+  if (running) {
+    if (!searchEmpty) {
+      emptySince = 0;
+      reloaded = false;
+    } else {
+      emptySince ||= Date.now();
+      reloaded ||= hadChip && !chip;
+    }
+    hadChip = chip !== null;
+    const settled = searchEmpty && (reloaded || Date.now() - emptySince > 500);
+    if (settled && !scopeChip && kindChip?.[1] === "all" && (total ?? 0) > 0) {
+      listBlanks = countAll(/· task\d+ ·/g) === 0 ? listBlanks + 1 : 0;
+    }
+  }
+
+  // Picker dialog: title, filter, blank, options, blank, hints. One sample is
+  // taken per action and any of them may close the picker, so these counters hold
+  // while it is closed and need fewer bad samples than the ones above.
+  if (picking) {
+    const dialog = text.slice(pickerTop).map((row) => (/│(.*)│/.exec(row)?.[1] ?? "").trim());
+    const whole = (text[0] ?? "").includes("droids") && top === 2 && dialog.some((row) => row.endsWith("esc cancel"));
+    pickerMisfits = whole ? 0 : pickerMisfits + 1;
+
+    // A filter long enough to wrap shifts the rows: skip those.
+    if (dialog[2] === "") {
+      const options = dialog.slice(3, dialog.indexOf("", 3));
+      const noMatch = options[0]?.startsWith("no projects match") ?? false;
+      const cursors = options.filter((o) => o.startsWith("▸ ")).length;
+      cursorBad = noMatch || cursors === 1 ? 0 : cursorBad + 1;
+
+      // Plain filters only: the placeholder does not read back as typed. An empty
+      // result proves nothing, since invisible characters in the filter do not show.
+      const filter = /^› ([a-z0-9]+)$/.exec(dialog[1] ?? "")?.[1];
+      if (filter && !noMatch) {
+        const label = (o: string) => o.replace(/^▸ /, "").replace(/ \d+$/, "");
+        filterBad = options.some((o) => !label(o).includes(filter)) ? filterBad + 1 : 0;
+      }
+    }
+  }
+
   return {
     headerGone: headerless >= 20,
     searchWrapped: searchWraps >= 10,
@@ -159,6 +222,12 @@ const obs = extract((s): Obs => {
     projectDetailMismatch: projDetailBad >= 10,
     kindMismatch: kindBad >= 10,
     scopeMismatch: scopeBad >= 10,
+    listEmpty: listBlanks >= 5,
+    picking,
+    projectChip: running && chip !== null,
+    pickerMisfit: pickerMisfits >= 5,
+    pickerCursorLost: cursorBad >= 3,
+    pickerFilterWrong: filterBad >= 5,
   };
 });
 
@@ -172,9 +241,35 @@ export const projectFilterMatchesList = always(() => !obs.current.projectMismatc
 export const projectFilterMatchesDetail = always(() => !obs.current.projectDetailMismatch);
 export const kindFilterMatchesList = always(() => !obs.current.kindMismatch);
 export const scopeFilterMatchesList = always(() => !obs.current.scopeMismatch);
+export const unfilteredListIsNotEmpty = always(() => !obs.current.listEmpty);
+export const pickerFitsWindow = always(() => !obs.current.pickerMisfit);
+export const pickerShowsItsCursor = always(() => !obs.current.pickerCursorLost);
+export const pickerRowsMatchFilter = always(() => !obs.current.pickerFilterWrong);
 
-const key = (k: string) => ({ TypeText: { Regexp: k } });
+const key = (k: string) => {
+  // Bombadil compiles a pattern only when it draws it, and panics if it is bad:
+  // an unescaped "[" would fail some runs and pass others. Fail at load instead.
+  new RegExp(k);
+  return { TypeText: { Regexp: k } };
+};
+// Keys that keep the picker open: the general mix closes it within a few actions.
+const pickerKeys = weighted([
+  [30, key("(\\x1b\\[B){1,8}")], // mostly down: only the far end of the list scrolls
+  [15, key("(\\x1b\\[A){1,3}")],
+  [15, key("\\x1b\\[[56]~")],
+  [15, key("\\x1b\\[F")],
+  [4, key("\\x1b\\[H")],
+  [15, key("[a-z0-9]")],
+  [10, key("task[0-9]?")],
+  [40, key("\\x7f{1,6}")],
+  [15, key("[\\x{AD}\\x{200B}\\x{200D}\\x{1F3FD}\\x{1F1E6}]{1,3}")],
+]).when(() => obs.current.picking);
+// Deletes that empty the filtered project, which has to drop the filter.
+const emptyProject = weighted([[1, key("\\x04y")]]).when(() => obs.current.projectChip);
+
 export const keys = weighted([
+  [150, pickerKeys],
+  [15, emptyProject],
   [2, typeFromSet(CharSets.UNICODE_SAFE)], // rare: text filters the list down to nothing
   [5, key("[a-z]{1,4}")],
   [2, key("[\\x{AD}\\x{200B}\\x{200D}\\x{1F3FD}\\x{1F1E6}]{1,3}")], // widths terminals disagree on
@@ -192,12 +287,14 @@ export const keys = weighted([
   [3, key("\\x18")], // unshare
   [4, key(" ")],
   [3, key("s")],
-  [3, key("p")], // project picker opens
-  [3, key("p\\x1b[B\\r")], // picker: scroll down + select — applies a project filter
-  [3, key("ptask1\\r")], // picker: type-to-filter + select
-  [2, key("p\\x1b[B\\x1b")], // picker: scroll, then esc cancels (filter unchanged)
-  [2, key("pp")], // second p types into the picker filter
-  [2, key("ps")], // picker filter text (esc/enter elsewhere backs out)
+  // Project picker. Runes sent together arrive as one key ("ptask1" is a search),
+  // so an arrow or home key must separate the opening p from the filter text.
+  [6, key("p")],
+  [3, key("p(\\x1b\\[B){1,20}\\r")], // scroll, select
+  [3, key("p\\x1b\\[F\\r")], // last project: one memory, so a delete empties it
+  [3, key("p\\x1b\\[Htask[0-9]{1,2}\\r")], // filter, select
+  [2, key("p\\x1b\\[[56]~\\x1b")], // page, cancel
+  [2, key("p[ps]")], // one burst: a search, not the picker
   [2, key("\\x04n")], // delete prompt, cancelled: must not drop the row
   [2, key("\\x13\\x1b")], // share dialog, cancelled
   [2, key("\\x1b\\[Z")], // shift+tab: focus backwards

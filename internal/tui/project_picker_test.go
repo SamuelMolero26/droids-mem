@@ -181,3 +181,51 @@ func TestProjectPicker_ViewFitsTerminal(t *testing.T) {
 		}
 	}
 }
+
+// Deleting a project's last memory clears its filter. The list was loaded
+// under that filter, so clearing it must also reload, or it stays empty.
+func TestProjectFilter_VanishedProjectReloadsList(t *testing.T) {
+	m := pickerModel("alpha", "beta")
+	m.query.taskType = "beta"
+
+	next, cmd := m.Update(taskTypesMsg{types: []store.TaskTypeCount{{TaskType: "alpha", Count: 1}}})
+	got := next.(Model)
+	if got.query.taskType != "" {
+		t.Fatalf("filter still %q, want cleared", got.query.taskType)
+	}
+	if cmd == nil || got.gen == m.gen {
+		t.Fatal("filter cleared without reloading the list")
+	}
+}
+
+// Terminals draw these wider than lipgloss measures, which wraps the full-width
+// row and shifts the whole frame.
+func TestProjectPicker_NoMatchMessageIsDisplaySafe(t *testing.T) {
+	m := pickerModel("alpha")
+	m.width, m.height, m.ready = 97, 43, true
+	m = send(m, runes("p"))
+	m = send(m, runes("x\u00ad🇦🏽"))
+
+	view := m.View()
+	if !strings.Contains(view, `no projects match "xA"`) {
+		t.Fatalf("no-match message is not display-safe\n%s", view)
+	}
+}
+
+// A shorter window shows fewer rows, so the scroll window must follow the
+// cursor or enter selects a row nobody can see.
+func TestProjectPicker_ResizeKeepsCursorVisible(t *testing.T) {
+	types := make([]string, 0, 20)
+	for i := range 20 {
+		types = append(types, fmt.Sprintf("p%02d", i))
+	}
+	m := pickerModel(types...)
+	m.width, m.height, m.ready = 120, 60, true
+	m = send(m, runes("p"))
+	m = send(m, tea.KeyMsg{Type: tea.KeyEnd})
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	if view := next.(Model).View(); !strings.Contains(view, "▸ p19") {
+		t.Fatalf("cursor row scrolled out of view after resize\n%s", view)
+	}
+}

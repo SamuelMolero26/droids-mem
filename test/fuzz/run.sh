@@ -45,6 +45,11 @@ fail() {
 	exit 1
 }
 
+# A bad spec crashes the fuzzer itself; do not blame the UI for it.
+why() {
+	grep -A1 'panicked at lib/bombadil' "$1" >&2 && echo "crashed Bombadil, check the spec" || echo "violated a property"
+}
+
 seed_memories() {
 	kinds=(task_pattern error_resolution user_rule session_summary)
 	long=$(printf 'wrap%.0s ' $(seq 1 35))
@@ -59,7 +64,10 @@ seed_memories() {
 		esac
 		scope=personal
 		[ $((i % 5)) -eq 0 ] && scope=shared
-		box "$bin" save --task-type "task$((i % 4))" --kind "${kinds[$((i % 4))]}" --scope "$scope" \
+		# task0-3 hold several memories; task4-19 hold one each, so the project
+		# picker has to scroll and one delete can empty the filtered project.
+		project=task$((i % (i > 20 ? 20 : 4)))
+		box "$bin" save --task-type "$project" --kind "${kinds[$((i % 4))]}" --scope "$scope" \
 			--title "$title" --what "what$i alpha$i beta$i" --learned "learned$i gamma$i delta$i epsilon$i" \
 			--tags "tag$i" >/dev/null
 	done
@@ -90,7 +98,7 @@ fuzz_tui() {
 		box "$BOMBADIL" terminal test --specification "$here/tui.ts" --exit-on-violation --time-limit 20s \
 			--rows "$rows" --columns "$cols" --output-path-overwrite --output-path "$out/tui.trace" \
 			sh -c "exec \"\$0\" tui 2>\"\$1\"" "$bin" "$out/tui.stderr" >"$out/tui.log" 2>&1 || rc=$?
-		[ "$rc" -eq 0 ] || fail "run $n (${rows}x$cols) violated a property, exit $rc"
+		[ "$rc" -eq 0 ] || fail "run $n (${rows}x$cols) $(why "$out/tui.log"), exit $rc"
 		doc=$(box "$bin" doctor) || fail "run $n: doctor failed"
 		case $doc in *'"integrity_ok":true'*'"rebuilt":false'*) ;; *) fail "run $n: $doc" ;; esac
 		after=$(sed -E 's/.*"total_rows":([0-9]+).*/\1/' <<<"$doc")
@@ -118,7 +126,7 @@ fuzz_web() {
 	box "$BOMBADIL" browser test --headless --exit-on-violation --time-limit "${budget}s" \
 		--output-path-overwrite --output-path "$out/web.trace" "$url" "$here/web.ts" >"$out/web.raw" 2>&1 || rc=$?
 	sed -E 's/k=v1\.[A-Za-z0-9._-]+/k=REDACTED/g' "$out/web.raw" >"$out/web.log" && rm "$out/web.raw"
-	[ "$rc" -eq 0 ] || fail "violated a property, exit $rc"
+	[ "$rc" -eq 0 ] || fail "$(why "$out/web.log"), exit $rc"
 	kill -0 "$(tr -dc 0-9 <"$work/home/mcp.pid")" || fail "daemon died"
 	echo "OK web: ${budget}s"
 }

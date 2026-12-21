@@ -154,7 +154,7 @@ func (m Model) projectDialog() string {
 	b.WriteString(displayText(m.projectInput.View()))
 	b.WriteString("\n\n")
 	if len(entries) == 0 {
-		b.WriteString(metaStyle.Render("no projects match " + strconv.Quote(m.projectInput.Value())))
+		b.WriteString(metaStyle.Render("no projects match " + strconv.Quote(displayText(m.projectInput.Value()))))
 		b.WriteString("\n")
 	}
 	for i := offset; i < min(offset+page, len(entries)); i++ {

@@ -221,6 +221,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
+		m.clampProjectCursor()
 		m.ready = true
 		// layout replaces the detail viewport, so its content is rendered again
 		// at the new width. The clear removes what a frame drawn at the old
@@ -268,6 +269,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case taskTypesMsg:
 		if msg.err == nil {
 			m.taskTypes = msg.types
+			var cmd tea.Cmd
 			// A refresh (delete/pull) can drop the active project; a vanished
 			// slug clears the filter back to all projects rather than
 			// silently filtering by a project that no longer exists.
@@ -279,11 +281,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						break
 					}
 				}
-				if !found {
+				if !found { // the list was loaded under that filter: reload it
 					m.query.taskType = ""
+					m.gen++
+					cmd = m.loadCmd(m.gen, m.query)
 				}
 			}
 			m.clampProjectCursor()
+			return m, cmd
 		}
 		return m, nil
 
