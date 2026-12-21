@@ -73,7 +73,7 @@ fuzz_tui() {
 	printf '%s' "$work/pool" >"$work/home/share_repo"
 	mv "$work/home" "$work/seed/home"
 	box "$bin" --version
-	sizes=("30 90" "40 120" "24 80" "60 200" "10 30" "50 160")
+	sizes=("30 90" "40 120" "24 80" "60 200" "10 30" "50 160" "35 95")
 	end=$((SECONDS + budget)) n=0
 	while [ "$SECONDS" -lt "$end" ]; do
 		rm -rf "${work:?}/home" "${work:?}/pool" "${work:?}/pool.git" "${work:?}/cwd"
