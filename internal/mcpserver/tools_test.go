@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -169,6 +171,29 @@ func TestGetHandler_NotFound(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Fatalf("want error result for missing id")
+	}
+}
+
+// Storage and telemetry fields cost an agent tokens and tell it nothing.
+func TestGetHandler_SendsOnlyAgentFields(t *testing.T) {
+	st := newTestStore(t)
+	m, err := st.Save(t.Context(), store.SaveRequest{
+		TaskType: "crm_upload", Kind: "user_rule", Title: "T", What: "W", Learned: "L", Tags: "a",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := getHandler(st)(t.Context(), mcp.CallToolRequest{}, getArgs{ID: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(okText(t, res)), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"authored_at", "id", "kind", "learned", "scope", "tags", "task_type", "title", "what"}
+	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, want) {
+		t.Errorf("mem_get keys = %v, want %v", keys, want)
 	}
 }
 

@@ -812,6 +812,9 @@ func TestContext_EncodedPayloadStaysBoundedAcrossModes(t *testing.T) {
 			if resp.StubbedCount == 0 {
 				t.Fatal("escaped bodies should force at least one returned stub")
 			}
+			if resp.Reason != "encoded_response_budget" {
+				t.Errorf("reason = %q, want the budget named", resp.Reason)
+			}
 			if resp.UserRulesTotal != 36 {
 				t.Errorf("user_rules_total = %d, want 36", resp.UserRulesTotal)
 			}
@@ -852,7 +855,7 @@ func TestContext_HardOmissionsAreExactAndDeterministic(t *testing.T) {
 	if len(firstJSON) > store.MaxContextPayloadBytes {
 		t.Fatalf("encoded response = %d bytes, want <= %d", len(firstJSON), store.MaxContextPayloadBytes)
 	}
-	if first.OmittedCount == 0 || first.Reason == "" {
+	if first.OmittedCount == 0 {
 		t.Fatalf("omission metadata missing: %+v", first)
 	}
 	if got := first.OmittedByKind["user_rule"]; got != first.OmittedCount {

@@ -42,6 +42,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`mem_context` lists at most 15 user rules** (5 with bodies, 10 titles).
   Projects with many rules no longer crowd out every other lesson; the rest are
   counted in `omitted_count` and found with `mem_search`.
+- **`mem_context` in `refresh` mode says when rules are hidden.** It returns the
+  newest 5 and now counts the rest as omitted instead of dropping them silently.
+  The CLI's `reason` no longer blames the response budget for the rule cap.
 - **Smaller MCP surface.** Shorter tool descriptions, and `mem_get` and
   `mem_context` no longer send internal telemetry fields.
 - **Similar lessons are no longer skipped.** The 0.85 near-duplicate skip is
