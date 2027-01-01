@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -123,5 +124,15 @@ func (s *Store) SkillRules(ctx context.Context, ref SkillRef) (*SkillBundle, err
 		}
 		out.Rules = append(out.Rules, rule)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Escaping can grow a rule sixfold, still within budget for any single one.
+	for len(out.Rules) > 1 {
+		if b, err := json.Marshal(out); err != nil || len(b) < MaxContextResponseBytes {
+			return out, err
+		}
+		out.Rules, out.Incomplete = out.Rules[:len(out.Rules)-1], true
+	}
+	return out, nil
 }

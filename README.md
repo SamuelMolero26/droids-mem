@@ -104,6 +104,27 @@ Without a binding, scoped operations fail and the prompt hook stays silent.
 does not switch projects or grant `mem_get` access.
 CLI and TUI operator commands retain their existing project selection.
 
+### Rules for a specific skill (optional)
+
+`mem_context` shows the newest user rules, which may not include the one a skill
+needs. Assign a rule to a project skill, after reading both:
+
+```sh
+droids-mem skill-rules review .opencode/skills/audit/SKILL.md mem_...   # prints the rule and a ticket
+droids-mem skill-rules judge .opencode/skills/audit/SKILL.md mem_... TICKET applicable
+droids-mem skill-rules refresh .opencode/skills/audit/SKILL.md          # what a host will receive
+```
+
+Editing the rule or the skill file withdraws the approval until you review it
+again. Only the last reviewed checkout holds an approval: reviewing the same
+rule in another worktree withdraws it from the first.
+
+For OpenCode 2, copy [`adapter.js`](integrations/opencode/adapter.js) into the
+project's `.opencode/plugins/`. When you attach exactly one project skill to a
+prompt, it adds up to five approved rules to that turn. They are not saved in
+the transcript. Mentioning a skill by name does nothing, and `droids-mem install`
+never adds the adapter.
+
 ## MCP Tools
 
 | Tool | Purpose |

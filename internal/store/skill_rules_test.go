@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -101,5 +103,22 @@ func TestSkillRulesBounded(t *testing.T) {
 	}
 	if b, err := s.SkillRules(t.Context(), skill); err != nil || len(b.Rules) != 5 || !b.Incomplete {
 		t.Fatalf("overflow: %+v %v", b, err)
+	}
+}
+
+// Rules are stored by raw size but delivered JSON-escaped, so five valid rules
+// can exceed the transport budget. Deliver what fits instead of nothing.
+func TestSkillRulesFitResponse(t *testing.T) {
+	s := newTestStore(t).ForProject("go_style")
+	for i := range 3 {
+		id := mustSave(t, s, userRule(fmt.Sprintf("Rule %d", i), fmt.Sprint(i, strings.Repeat("<", 4000)))).ID
+		review(t, s, id, "applicable")
+	}
+	b, err := s.SkillRules(t.Context(), skill)
+	if err != nil || len(b.Rules) != 1 || !b.Incomplete {
+		t.Fatalf("rules=%d incomplete=%t: %v", len(b.Rules), b.Incomplete, err)
+	}
+	if out, err := json.Marshal(b); err != nil || len(out)+1 > store.MaxContextResponseBytes {
+		t.Fatalf("encoded %d bytes: %v", len(out), err)
 	}
 }

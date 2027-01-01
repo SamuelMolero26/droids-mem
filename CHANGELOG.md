@@ -61,6 +61,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deleted for good, as before.
 
 ### Added
+- **User rules can be assigned to a project skill.** `droids-mem skill-rules`
+  reviews, judges and reads them; an opt-in OpenCode adapter adds approved rules
+  to the turn that attaches the skill. Editing the rule or the skill withdraws
+  the approval. Nothing is assigned or installed automatically (schema v15).
 - **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
   one default `mem_context` call adds, per tier, for the five costliest projects,
   and warns above 10,000.
