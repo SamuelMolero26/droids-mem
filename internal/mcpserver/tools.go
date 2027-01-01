@@ -263,6 +263,7 @@ func getHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, getA
 }
 
 // ---------- mem_corpus ----------
+//Answers: what were the recent work sessions on this project?
 
 type corpusArgs struct {
 	Limit float64 `json:"limit,omitempty"`
