@@ -52,6 +52,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   spaces not tabs" no longer share a fingerprint. Existing rows are rekeyed on
   first open (schema v12); no row is removed.
 
+### Removed
+- **The unused `archived_memories` table is dropped on first open** (schema v14).
+  No release ever stored anything in it. A replaced or evicted memory is
+  deleted for good, as before.
+
 ### Added
 - **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
   one default `mem_context` call adds, per tier, for the five costliest projects,

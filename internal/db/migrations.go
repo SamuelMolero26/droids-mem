@@ -7,7 +7,7 @@ import (
 
 // CurrentSchemaVersion is the user_version that a fully-initialized
 // database reports. Bump when adding a new entry to the migrations ladder.
-const CurrentSchemaVersion = 13
+const CurrentSchemaVersion = 14
 
 // migration is one rung in the PRAGMA user_version ladder. Each rung runs
 // inside its own transaction; partial failure rolls back atomically.
@@ -48,6 +48,7 @@ var migrations = []migration{
 	{from: 10, to: 11, sql: migrationV10ToV11},
 	{from: 11, to: 12, fn: rekeyFingerprints},
 	{from: 12, to: 13, sql: migrationV12ToV13},
+	{from: 13, to: 14, sql: migrationV13ToV14},
 }
 
 // migrationV0ToV1 widens the row shape and adds the meta table.
@@ -370,9 +371,8 @@ DROP INDEX IF EXISTS idx_memories_task_type;
 // GetRow/List start projecting the column — created_at is the closest honest
 // value for a row whose real authoring date was never recorded.
 //
-// archived_memories gets the same column + backfill for column-parity with
-// memories (TestArchivedMemories_ColumnParityWithMemories); the UPDATE is a
-// no-op today since nothing writes to that table yet.
+// archived_memories gets the same column to stay a mirror of memories; rung
+// 13→14 drops that table.
 const migrationV8ToV9 = `
 ALTER TABLE memories ADD COLUMN authored_at INTEGER NOT NULL DEFAULT 0;
 UPDATE memories SET authored_at = created_at;
@@ -420,6 +420,12 @@ AFTER UPDATE OF title, what, learned ON memories
 WHEN OLD.title IS NOT NEW.title OR OLD.what IS NOT NEW.what OR OLD.learned IS NOT NEW.learned BEGIN
     UPDATE memory_pairs SET verdict = 'stale' WHERE new_id = OLD.id OR old_id = OLD.id;
 END;
+`
+
+// migrationV13ToV14 drops the archive table from rung 5→6. Nothing ever wrote
+// to it: a replaced or evicted memory is deleted for good.
+const migrationV13ToV14 = `
+DROP TABLE archived_memories;
 `
 
 // rekeyFingerprints replaces word-sorted fingerprints with ordered ones. Rows
