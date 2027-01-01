@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gen_fixtures.sh — regenerates the golden per-version schema fixtures
-# (schema_v0.sql … schema_v13.sql) in this directory.
+# (schema_v0.sql … schema_v14.sql) in this directory.
 #
 # Each fixture is the sqlite_master dump of a database replayed through the
 # first N ladder rungs, plus a trailing `PRAGMA user_version = N;` stamp so a
@@ -310,3 +310,5 @@ dump_fixture schema_v11.sql 11
 dump_fixture schema_v12.sql 12
 apply_rung1213
 dump_fixture schema_v13.sql 13
+sqlite3 "$db" 'DROP TABLE archived_memories;'
+dump_fixture schema_v14.sql 14

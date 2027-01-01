@@ -16,6 +16,7 @@ REQUIRED = {
         "TestCandidates_LeanConformance",
         "TestJudge_LeanConformance",
         "TestContext_LeanRules",
+        "TestSkillRules_Lean",
         "TestSearch_LeanPagination",
         "TestSearch_LeanPreview",
         "TestSearch_LeanReranking",
