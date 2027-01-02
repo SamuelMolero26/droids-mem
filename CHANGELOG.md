@@ -75,8 +75,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   branch switches, are shared by worktrees with the same text, and stay separate
   for packages that each have a skill at the same path. Nothing is assigned or
   installed automatically (schema v15).
-- **Rules and session recaps can be pinned.** Agents use the new `mem_pin` tool,
-  operators `droids-mem pin ID`. A pinned user rule takes the first of the 5 full
+- **Rules and session recaps can be pinned.** Ask an agent to pin one (new
+  `mem_pin` tool) or run `droids-mem pin ID`. A pinned user rule takes the first of the 5 full
   rules of every `mem_context`, however old it is, and a pinned session recap is
   never deleted automatically. Each project can pin 5 of each. A pin survives
   edits and moves to the memory that replaces it; `prune` skips pinned memories

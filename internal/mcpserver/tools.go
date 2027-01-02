@@ -34,11 +34,10 @@ type pinArgs struct {
 
 func pinToolDef() mcp.Tool {
 	return mcp.NewTool("mem_pin",
-		mcp.WithDescription("Pin what must not be lost: a pinned user_rule always leads mem_context in full; a pinned session_summary is never deleted. Use it when the user says a rule must always apply. Max 5 of each kind."),
-		mcp.WithString("id", mcp.Required(),
-			mcp.Description("Memory id.")),
+		mcp.WithDescription("Only when the user asks: keep a user_rule in every mem_context, or a session_summary for good."),
+		mcp.WithString("id", mcp.Required()),
 		mcp.WithBoolean("pinned",
-			mcp.Description("false unpins; ask the user first."),
+			mcp.Description("false unpins."),
 			mcp.DefaultBool(true)),
 	)
 }

@@ -107,8 +107,8 @@ CLI and TUI operator commands retain their existing project selection.
 ### Pin what must not be lost
 
 `mem_context` shows the 5 newest user rules in full, so an older one can slip to
-a title. Pin it to keep it in those 5. Agents do this with `mem_pin` when you say
-a rule must always apply, and you can do it yourself:
+a title. Pin it to keep it in those 5. Ask your agent to pin it (`mem_pin`), or do
+it yourself:
 
 ```sh
 droids-mem pin mem_...     # a user rule, or a session recap to keep for good
