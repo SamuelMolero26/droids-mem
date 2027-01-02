@@ -104,6 +104,17 @@ Without a binding, scoped operations fail and the prompt hook stays silent.
 does not switch projects or grant `mem_get` access.
 CLI and TUI operator commands retain their existing project selection.
 
+### Pin what must not be lost
+
+`mem_context` shows the 5 newest user rules in full, so an older one can slip to
+a title. Pin it to keep it in those 5:
+
+```sh
+droids-mem pin mem_...     # a user rule, or a session recap to keep for good
+droids-mem pin             # list the pinned memories
+droids-mem unpin mem_...
+```
+
 ### Rules for a specific skill (optional)
 
 `mem_context` shows the newest user rules, which may not include the one a skill

@@ -55,7 +55,7 @@ Layers; don't bypass them:
   Agents get a project-bound view via `Store.ForProject`; operator handles are unbound.
 - `internal/scrub/` — secret/PII redaction; embedded `spec.yaml` is the detector source of truth.
 - `internal/db/` — SQLite open/pragmas, fresh DDL (`schema.go`), migration ladder
-  (`migrations.go`, schema v15), scrub boot gate (`bootgate.go`).
+  (`migrations.go`, schema v16), scrub boot gate (`bootgate.go`).
 - `internal/graph/` — code graph in its own per-repo DB under
   `~/.droids-mem/graphs/<hash>/graph.db`; never touches `mem.db`. Go edges are
   type-checked (`precision: resolved`); Python/TS/JS/Swift use gotreesitter

@@ -258,6 +258,7 @@ func getHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, getA
 		}
 		// Telemetry and dedupe internals cost tokens and inform nothing.
 		m.Fingerprint, m.SessionID, m.CreatedAt, m.UpdatedAt, m.ExpandCount, m.LastExpandedAt = "", "", 0, 0, 0, 0
+		m.Pinned = false
 		return toolJSON(m)
 	}
 }

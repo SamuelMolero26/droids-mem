@@ -115,7 +115,7 @@ func pruneFilter(req PruneRequest) (string, []any) {
 	if req.ID != "" {
 		return "id = ?", []any{req.ID}
 	}
-	conds := []string{}
+	conds := []string{"pinned = 0"}
 	args := []any{}
 	if req.Kind != "" {
 		conds = append(conds, "kind = ?")

@@ -332,6 +332,9 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	// returns earlier and is its own replacement.
 	var supersededID string
 	if req.Supersedes != "" {
+		if err := keepPinConn(ctx, conn, id, req.Supersedes); err != nil {
+			return nil, err
+		}
 		res, err := conn.ExecContext(ctx,
 			`DELETE FROM memories WHERE id=? AND kind=? AND task_type=? AND scope=?`,
 			req.Supersedes, req.Kind, req.TaskType, req.Scope)
