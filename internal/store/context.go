@@ -14,9 +14,8 @@ const (
 	browseErrorLimit   = 10
 	browseTaskLimit    = 10
 	browseSnippetChars = 120
-	// deep mode returns full bodies, ~100× a snippet, so its browse tier is
-	// deliberately tighter than orient's to keep the bundle within the context
-	// budget it exists to spend wisely (ADR-0012).
+	// deep returns each lesson in full, so it lists fewer than orient. It leaves
+	// out the story behind a lesson, the largest part; mem_get opens it.
 	deepErrorLimit = 5
 	deepTaskLimit  = 5
 
@@ -36,7 +35,7 @@ type ContextMode string
 
 const (
 	ModeOrient  ContextMode = "orient"  // default: always tier + browse snippets
-	ModeDeep    ContextMode = "deep"    // prioritize full bodies, then disclose stubs/omissions at the byte ceiling
+	ModeDeep    ContextMode = "deep"    // more rules and lessons in full, without their story
 	ModeRefresh ContextMode = "refresh" // always tier only — cheap mid-run re-anchor
 )
 
@@ -54,7 +53,6 @@ type ContextMemory struct {
 	Title          string `json:"title"`
 	Tier           string `json:"tier,omitempty"` // "always" | "browse"
 	Learned        string `json:"learned,omitempty"`
-	What           string `json:"what,omitempty"`
 	Snippet        string `json:"snippet,omitempty"`
 	CreatedAt      int64  `json:"created_at,omitempty"`
 	AuthoredAt     int64  `json:"authored_at"`

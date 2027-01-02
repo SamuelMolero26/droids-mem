@@ -26,7 +26,6 @@ func writeMemories(b *strings.Builder, name string, rows []ContextMemory, now ti
 	cols := slices.DeleteFunc([]column{
 		{"id", func(m *ContextMemory) string { return ShortID(m.ID) }},
 		{"title", func(m *ContextMemory) string { return m.Title }},
-		{"what", func(m *ContextMemory) string { return m.What }},
 		{"learned", func(m *ContextMemory) string { return m.Learned }},
 		{"snippet", func(m *ContextMemory) string { return m.Snippet }},
 		{"age_days", func(m *ContextMemory) string { return ageDays(m.AuthoredAt, now) }},

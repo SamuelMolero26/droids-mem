@@ -133,7 +133,7 @@ func TestContextHandler_StubbedSessionDisclosesGetWithoutBrowse(t *testing.T) {
 			 created_at, updated_at, scope, scrub_pattern_version, origin, authored_at)
 		VALUES (?, 'sess_legacy', 'legacy_session', 'session_summary', 'Legacy summary',
 		        'legacy context', ?, '', ?, 1, 1, 'personal', 1, 'manual', 1)
-	`, "mem_00000000000000000000000001", strings.Repeat("<", 7000), strings.Repeat("f", 64)); err != nil {
+	`, "mem_00000000000000000000000001", strings.Repeat("<", store.MaxContextPayloadBytes), strings.Repeat("f", 64)); err != nil {
 		t.Fatalf("seed legacy session: %v", err)
 	}
 
@@ -408,5 +408,93 @@ func TestPinHandler(t *testing.T) {
 	okText(t, pin(ids[5], nil))
 	if !pin("mem_missing", nil).IsError {
 		t.Error("pinned a missing memory")
+	}
+}
+
+// contextText returns what an agent reads from mem_context.
+func contextText(t *testing.T, st *store.Store, mode string) string {
+	t.Helper()
+	res, err := contextHandler(st)(t.Context(), mcp.CallToolRequest{}, contextArgs{TaskType: "limits", Mode: mode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return okText(t, res)
+}
+
+func saveLimits(t *testing.T, st *store.Store, kind, title, what, learned string) string {
+	t.Helper()
+	r, err := st.Save(t.Context(), store.SaveRequest{TaskType: "limits", Kind: kind, Title: title, What: what, Learned: learned})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
+}
+
+// The limit counts the bytes an agent receives: <, > and & are one byte each.
+func TestContextHandler_LargeRulesKeepTheirText(t *testing.T) {
+	st := newTestStore(t)
+	var bodies []string
+	for i := range 5 {
+		bodies = append(bodies, fmt.Sprintf("rule%d ", i)+strings.Repeat("<a&b>", 640))
+		saveLimits(t, st, "user_rule", fmt.Sprintf("Rule %d", i), "w", bodies[i])
+	}
+	for _, mode := range []string{"orient", "deep", "refresh"} {
+		text := contextText(t, st, mode)
+		for i, body := range bodies {
+			if !strings.Contains(text, body) {
+				t.Errorf("%s: rule %d lost its text in a %d-byte response", mode, i, len(text))
+			}
+		}
+	}
+}
+
+// When not everything fits, the rules win over the recap, and whatever still
+// fits after a text that does not is kept.
+func TestContextHandler_RulesBeforeRecap(t *testing.T) {
+	st := newTestStore(t)
+	large := strings.Repeat(`a""`, 1350) // 4 KB, near the field limit; each quote is sent as two bytes
+	for i := range 5 {
+		saveLimits(t, st, "user_rule", fmt.Sprintf("Rule %d", i), "w", fmt.Sprintf("rule%d ", i)+large)
+	}
+	saveLimits(t, st, "session_summary", "Large recap", "w", "recap "+large)
+	saveLimits(t, st, "task_pattern", "Small lesson", "small evidence", "l")
+	text := contextText(t, st, "orient")
+	for i := range 5 {
+		if !strings.Contains(text, fmt.Sprintf("rule%d a", i)) {
+			t.Errorf("rule %d lost its text to the recap", i)
+		}
+	}
+	if !strings.Contains(text, "Large recap") || strings.Contains(text, "recap a") {
+		t.Error("the recap that does not fit must still be listed by title")
+	}
+	if !strings.Contains(text, "small evidence") {
+		t.Error("a text that does not fit hid a later one that does")
+	}
+}
+
+func TestGetHandler_SendsTextUnescaped(t *testing.T) {
+	st := newTestStore(t)
+	id := saveLimits(t, st, "task_pattern", "Generics", "if a < b && c > d", "chan<- T")
+	res, err := getHandler(st)(t.Context(), mcp.CallToolRequest{}, getArgs{ID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := okText(t, res); !strings.Contains(text, "if a < b && c > d") || !strings.Contains(text, "chan<- T") {
+		t.Errorf("an agent pays for escapes it has to decode: %s", text)
+	}
+}
+
+// The story behind a lesson is the largest part of it. Deep sends the lesson
+// and leaves the story to mem_get.
+func TestContextHandler_DeepLeavesOutTheStory(t *testing.T) {
+	st := newTestStore(t)
+	id := saveLimits(t, st, "task_pattern", "Retry uploads", "the long story", "retry with backoff")
+	text := contextText(t, st, "deep")
+	if !strings.Contains(text, "retry with backoff") || strings.Contains(text, "the long story") {
+		t.Errorf("deep must carry the lesson only: %s", text)
+	}
+	res, err := getHandler(st)(t.Context(), mcp.CallToolRequest{}, getArgs{ID: id})
+	if err != nil || !strings.Contains(okText(t, res), "the long story") {
+		t.Errorf("mem_get must still open the story: %v", err)
 	}
 }

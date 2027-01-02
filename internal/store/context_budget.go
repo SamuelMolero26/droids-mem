@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 const contextBudgetReason = "encoded_response_budget"
@@ -23,7 +25,6 @@ const (
 	contextBodyNone contextBodyMode = iota
 	contextBodyLearned
 	contextBodySnippet
-	contextBodyFull
 )
 
 type contextCandidate struct {
@@ -112,17 +113,13 @@ func buildContextResponseConn(
 			resp.StubbedCount--
 		case contextBodySnippet:
 			memory.Snippet = snippet(what, browseSnippetChars)
-		case contextBodyFull:
-			memory.What = what
-			memory.Learned = learned
-			resp.StubbedCount--
 		}
 
 		if !contextFits(resp, MaxContextPayloadBytes) {
 			*memory = old
 			resp.StubbedCount = oldStubbed
 			budgetConstrained = true
-			break
+			continue
 		}
 	}
 
@@ -149,15 +146,6 @@ func fetchContextCandidatesConn(
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	if len(last) > 0 {
-		candidates = append(candidates, contextCandidate{
-			memory:      last[0],
-			destination: contextLastSession,
-			bodyMode:    contextBodyLearned,
-		})
-		expected["session_summary"] = 1
-	}
-
 	rulesTotal, err := countUserRulesConn(ctx, conn, taskType)
 	if err != nil {
 		return nil, nil, 0, err
@@ -186,6 +174,17 @@ func fetchContextCandidatesConn(
 		})
 	}
 
+	// Texts are filled in this order, so a large recap cannot cost one of the
+	// newest or pinned rules its text.
+	if len(last) > 0 {
+		candidates = slices.Insert(candidates, min(len(candidates), maxAlwaysTierUserRules), contextCandidate{
+			memory:      last[0],
+			destination: contextLastSession,
+			bodyMode:    contextBodyLearned,
+		})
+		expected["session_summary"] = 1
+	}
+
 	if mode == ModeRefresh {
 		return candidates, expected, rulesTotal, nil
 	}
@@ -194,7 +193,7 @@ func fetchContextCandidatesConn(
 	bodyMode := contextBodySnippet
 	if mode == ModeDeep {
 		errorLimit, taskLimit = deepErrorLimit, deepTaskLimit
-		bodyMode = contextBodyFull
+		bodyMode = contextBodyLearned
 	}
 	errorsMetadata, err := fetchContextMetadataConn(ctx, conn, ftsQuery, taskType, "error_resolution", errorLimit, "browse")
 	if err != nil {
@@ -252,11 +251,23 @@ func setContextOmissions(resp *ContextResponse, expected, selected map[string]in
 	}
 }
 
-// contextFits ignores the marshal error: ContextResponse holds only strings,
-// ints and maps of them, which json.Marshal always encodes.
+// contextFits ignores the encoding error: ContextResponse holds only strings,
+// ints and maps of them, which always encode.
 func contextFits(resp *ContextResponse, maxBytes int) bool {
-	encoded, _ := json.Marshal(resp)
+	encoded, _ := EncodeJSON(resp)
 	return len(encoded) <= maxBytes
+}
+
+// EncodeJSON is json.Marshal without HTML escaping, which spends six bytes on
+// every <, > and &. Nothing here is embedded in HTML, and agents pay per byte.
+func EncodeJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 func countUserRulesConn(ctx context.Context, conn *sql.Conn, taskType string) (int, error) {

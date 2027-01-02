@@ -648,7 +648,7 @@ func TestContext_DeepExpandsAllRulesFull(t *testing.T) {
 	}
 }
 
-func TestContext_DeepBrowseHasFullBodies(t *testing.T) {
+func TestContext_DeepBrowseHasFullLessons(t *testing.T) {
 	s := newTestStore(t)
 	seedErrors(t, s, 3)
 
@@ -663,8 +663,8 @@ func TestContext_DeepBrowseHasFullBodies(t *testing.T) {
 		if m.Tier != "browse" {
 			t.Errorf("deep browse tier = %q, want browse", m.Tier)
 		}
-		if m.What == "" || m.Learned == "" {
-			t.Errorf("deep browse item must carry full what+learned, got what=%q learned=%q", m.What, m.Learned)
+		if m.Learned == "" {
+			t.Errorf("deep browse item %s must carry its full lesson", m.ID)
 		}
 		if m.Snippet != "" {
 			t.Errorf("deep browse item must not carry snippet, got %q", m.Snippet)
@@ -764,7 +764,7 @@ func seedBudgetRules(t *testing.T, s *store.Store, taskType string, count, learn
 		id := fmt.Sprintf("mem_%026d", i)
 		title := fmt.Sprintf("Budget rule %05d", i)
 		what := fmt.Sprintf("Context for budget rule %05d", i)
-		learned := fmt.Sprintf("%05d%s", i, strings.Repeat("<", learnedSize))
+		learned := fmt.Sprintf("%05d%s", i, strings.Repeat(`"`, learnedSize))
 		fingerprint := fmt.Sprintf("%064x", i+1)
 		if _, err := stmt.Exec(
 			id,
@@ -791,7 +791,7 @@ func seedBudgetRules(t *testing.T, s *store.Store, taskType string, count, learn
 
 func TestContext_EncodedPayloadStaysBoundedAcrossModes(t *testing.T) {
 	s := newTestStore(t)
-	seedBudgetRules(t, s, "escaped_budget", 36, 3500)
+	seedBudgetRules(t, s, "escaped_budget", 36, 4000)
 
 	for _, mode := range []store.ContextMode{store.ModeOrient, store.ModeDeep, store.ModeRefresh} {
 		t.Run(string(mode), func(t *testing.T) {
