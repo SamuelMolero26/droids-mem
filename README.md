@@ -34,21 +34,34 @@ gh attestation verify "$(command -v droids-mem)" --repo SamuelMolero26/droids-me
 
 ## Connect an Agent
 
-For Claude Code, install the lifecycle hooks, user-scoped MCP registration, and
-managed guidance block:
+Set up every supported agent tool on this machine:
 
 ```sh
 droids-mem install --all
 ```
 
-For Codex or OpenCode, register the MCP server with that host:
+It looks for Claude Code, Codex and OpenCode, sets up the ones you have, and tells
+you what it did:
+
+```text
+droids-mem is set up in 2 of 2 agent tools found.
+
+  ✓ Claude Code  ready
+  ✓ Codex        ready; if you have not trusted its hooks yet, open Codex and run /hooks; they are skipped until then
+  - OpenCode     not found
+
+Restart open sessions to start using it.
+```
+
+Run it again after you install another tool. When its output is piped it prints
+JSON. To set up a single tool:
 
 ```sh
 droids-mem install --host codex
 droids-mem install --host opencode
 ```
 
-For Codex this also adds hooks for prompt recall, code graph guidance, and an
+For Codex, install also adds hooks for prompt recall, code graph guidance, and an
 automatic recap after eight `apply_patch` calls in a bound project. Open Codex
 and trust the hooks once with `/hooks`.
 

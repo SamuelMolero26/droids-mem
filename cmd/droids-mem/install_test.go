@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -247,6 +248,25 @@ func TestMergeHooksRejectsMalformedSettings(t *testing.T) {
 				t.Fatalf("malformed config was altered: %s, %v", b, err)
 			}
 		})
+	}
+}
+
+func TestInstallSummary(t *testing.T) {
+	got := installSummary([]hostOutcome{
+		{name: "Claude Code", found: true, err: errors.Join(errors.New("first problem"), errors.New("second problem"))},
+		{name: "Codex", found: true, next: "run /hooks"},
+		{name: "OpenCode"},
+	})
+	want := "droids-mem is set up in 1 of 2 agent tools found.\n\n" +
+		"  ✗ Claude Code  first problem; second problem\n" +
+		"  ✓ Codex        ready; run /hooks\n" +
+		"  - OpenCode     not found\n\n" +
+		"Restart open sessions to start using it."
+	if got != want {
+		t.Errorf("summary:\n%s\nwant:\n%s", got, want)
+	}
+	if got := installSummary([]hostOutcome{{name: "Codex"}}); !strings.HasPrefix(got, "No supported agent tool found.") {
+		t.Errorf("summary with nothing found:\n%s", got)
 	}
 }
 

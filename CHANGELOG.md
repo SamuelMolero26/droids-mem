@@ -61,6 +61,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Codex runs the droids-mem tools without asking.** `install --host codex` and
   `install --all` approve them in `config.toml`, so agents can save on their own,
   `codex exec` included. A mode you set yourself is kept (#317).
+- **`install --all` finds your agent tools and says what it did.** It looks for
+  Claude Code, Codex and OpenCode by program or settings, and prints one line per
+  tool in a terminal. Piped output is still JSON; its `status` is now
+  `incomplete` when a tool failed and `nothing_found` when there is none (#317).
 - **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
   one default `mem_context` call adds, per tier, for the five costliest projects,
   and warns above 10,000.
@@ -128,6 +132,9 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only reads, so Codex treated all of them as able to change data, and cancelled
   them in `codex exec`. MCP memory lookups leave expansion counters untouched
   (#317).
+- **`install --all` handles each agent tool on its own.** It created Claude Code
+  files on machines without it, missed tools that were never opened, and a broken
+  Claude `settings.json` stopped it before the others (#317).
 - **`uninstall --host codex` no longer leaves Codex unable to start.** Tool
   approvals were left behind without their server, which Codex rejects as an
   invalid config. Uninstall removes the server's approvals and preserves

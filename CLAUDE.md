@@ -146,7 +146,7 @@ Session retention: on `session_summary` save, delete oldest if > 5 for that `tas
 
 ## CLI contract
 
-- All output: JSON to stdout. Errors: JSON to stderr.
+- All output: JSON to stdout. Errors: JSON to stderr. `install --all` prints a short summary instead when stdout is a terminal.
 - Exit codes: `0` ok, `1` runtime, `2` usage, `3` not found, `5` conflict/duplicate, `10` dry-run pass.
 - All flags long-form. No short aliases in V1.
 - `--dry-run` on `save` → structured JSON + exit `10`.

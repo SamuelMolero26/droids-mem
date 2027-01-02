@@ -261,7 +261,7 @@ func fakeClaude(t *testing.T, home string) (logPath string, env []string) {
 			env = append(env, kv)
 		}
 	}
-	env = append(env, "HOME="+home, "PATH="+binDir+":"+os.Getenv("PATH"))
+	env = append(env, "HOME="+home, "PATH="+binDir+":/usr/bin:/bin") // not the developer's own agent tools
 	return logPath, env
 }
 
@@ -422,6 +422,9 @@ func TestE2E_UninstallCodexProjectRemovesGraphBlock(t *testing.T) {
 // telling the agent to use them must not be written.
 func TestE2E_InstallAllSkipsGraphBlockWithoutMCP(t *testing.T) {
 	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".claude"), 0o750); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(binaryPath, "install", "--all")
 	cmd.Env = append(os.Environ(), "HOME="+home, "CODEX_HOME=", "PATH="+t.TempDir()) // no claude CLI
 	out, err := cmd.Output()
@@ -439,6 +442,64 @@ func TestE2E_InstallAllSkipsGraphBlockWithoutMCP(t *testing.T) {
 	if strings.Contains(string(b), "## droids-mem code graph") {
 		t.Errorf("graph block written without MCP registration")
 	}
+}
+
+// --all sets up the agent tools this machine has, and only those. Each one
+// stands alone: a problem in one must not stop the next, or be hidden.
+func TestE2E_InstallAllDetectsTools(t *testing.T) {
+	run := func(t *testing.T, home string, programs ...string) (status, claude string, codexReady bool) {
+		t.Helper()
+		bin := t.TempDir()
+		for _, name := range programs {
+			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"), 0o700); err != nil { // #nosec G306 -- test program must be executable
+				t.Fatal(err)
+			}
+		}
+		var r map[string]any
+		env := append(os.Environ(), "HOME="+home, "CODEX_HOME=", "PATH="+bin)
+		mustParseJSON(t, runWithEnv(t, env, "install", "--all"), &r)
+		status, _ = r["status"].(string)
+		claude, _ = r["claude"].(string)
+		b, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml"))
+		return status, claude, strings.Contains(string(b), "[mcp_servers.droids-mem]")
+	}
+	t.Run("only Codex, never opened", func(t *testing.T) {
+		home := t.TempDir()
+		status, claude, codexReady := run(t, home, "codex")
+		if status != "installed" || !codexReady || !strings.HasPrefix(claude, "skipped") {
+			t.Errorf("status %q, claude %q, codex ready %t", status, claude, codexReady)
+		}
+		for _, absent := range []string{".claude", filepath.Join(".config", "opencode")} {
+			if _, err := os.Stat(filepath.Join(home, absent)); !os.IsNotExist(err) {
+				t.Errorf("created %s for a tool that is not installed", absent)
+			}
+		}
+	})
+	t.Run("nothing installed", func(t *testing.T) {
+		home := t.TempDir()
+		if status, _, _ := run(t, home); status != "nothing_found" {
+			t.Errorf("status = %q, want nothing_found", status)
+		}
+		for _, absent := range []string{".claude", ".codex", ".config"} {
+			if _, err := os.Stat(filepath.Join(home, absent)); !os.IsNotExist(err) {
+				t.Errorf("created %s for a tool that is not installed", absent)
+			}
+		}
+	})
+	t.Run("broken Claude settings", func(t *testing.T) {
+		home := t.TempDir()
+		settings := filepath.Join(home, ".claude", "settings.json")
+		if err := os.MkdirAll(filepath.Dir(settings), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settings, []byte("{broken"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		status, _, codexReady := run(t, home, "claude", "codex")
+		if b, _ := os.ReadFile(settings); status != "incomplete" || !codexReady || string(b) != "{broken" {
+			t.Errorf("status %q, codex ready %t, settings %q", status, codexReady, b)
+		}
+	})
 }
 
 // --all fans out to every detected host, skips absent ones without creating
@@ -557,7 +618,7 @@ func TestE2E_CodexHooks(t *testing.T) {
 		t.Errorf("hooks.json has %d of our hooks, or lost the other one:\n%s", n, installed)
 	}
 	mustParseJSON(t, runInstall(t, home, "install", "--host", "codex"), &second)
-	if second.Status != "already_installed" || len(second.Added) != 0 || second.NextStep != "" || read() != installed {
+	if second.Status != "already_installed" || len(second.Added) != 0 || second.NextStep != first.NextStep || read() != installed {
 		t.Errorf("a second install changed something: %+v", second)
 	}
 	// Hooks that go missing are restored although the MCP server is registered.
