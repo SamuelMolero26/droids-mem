@@ -8,6 +8,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **Each project keeps its newest 30 session recaps.** Hand-saved recaps were cut
+  to 5 per project, and automatic ones to 30 across all projects, so a busy
+  project deleted the recaps of a quiet one. When a project passes 30, older
+  recaps of a session that has a newer one go first, then the oldest. Opening a
+  recap no longer protects it: agents often use one from its search preview, which
+  was never counted. Use `droids-mem pin` to keep one for good.
 - **`mem_corpus` lists only the current project's sessions.** Each carries the
   `id` that `mem_get` opens. The cross-project counts are gone from this tool,
   and a host without a project gets `project_unbound`. Use

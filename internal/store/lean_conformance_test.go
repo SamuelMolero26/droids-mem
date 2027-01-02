@@ -444,6 +444,48 @@ func TestContext_LeanRules(t *testing.T) {
 	}
 }
 
+// Random projects around the limit, with few sessions and many equal times, so
+// every deletion rule decides something.
+func TestRetention_LeanRecaps(t *testing.T) {
+	rng := rand.New(rand.NewPCG(231, 16)) // #nosec G404 -- reproducible test data
+	var args, got []string
+	for c := range 24 {
+		s, db := newTestStoreWithConn(t)
+		rows := make([]recapRow, 28+rng.IntN(18))
+		model := make([]string, len(rows))
+		for i := range rows {
+			session := rng.IntN([]int{2, 12, 60}[c%3])
+			rows[i] = recapRow{id: fmt.Sprintf("r%02d", i), session: fmt.Sprintf("s%d", session),
+				at: int64(1 + rng.IntN(len(rows)/2)), pinned: rng.IntN(10) == 0}
+			pinned := 0
+			if rows[i].pinned {
+				pinned = 1
+			}
+			model[i] = fmt.Sprintf("%d:%d:%d:%d", i, session, rows[i].at, pinned)
+		}
+		seedRecaps(t, db, rows)
+		saved := mustSave(t, s, recap("the newest")).ID
+		rows = append(rows, recapRow{id: saved})
+		var kept []string
+		for i, r := range rows {
+			if rowExists(t, db, r.id) {
+				kept = append(kept, strconv.Itoa(i))
+			}
+		}
+		args = append(args, strings.Join(append(model, fmt.Sprintf("%d:999:999:0", len(model))), ","))
+		got = append(got, strings.Join(kept, ","))
+	}
+	want := runSearchLeanModel(t, "Retention.lean", args)
+	if len(want) != len(got) {
+		t.Fatalf("Lean returned %d results for %d cases", len(want), len(got))
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Errorf("recaps kept: Go = %s, Lean = %s", got[i], want[i])
+		}
+	}
+}
+
 func runSearchLeanModel(t *testing.T, model string, args []string) []string {
 	t.Helper()
 	path := filepath.Join("..", "..", "formal", "lean", model)
