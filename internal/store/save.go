@@ -361,7 +361,7 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 			`INSERT INTO memory_pairs(new_id, old_id, created_at) VALUES (?, ?, ?)`, id, r.ID, now); err != nil {
 			return nil, fmt.Errorf("record related pair: %w", err)
 		}
-		surfaced = append(surfaced, Related{ID: r.ID, Title: r.Title, Snippet: snippet(r.Learned, browseSnippetChars)})
+		surfaced = append(surfaced, Related{ID: r.ID, Title: r.Title, Snippet: snippet(r.Learned, previewChars)})
 	}
 
 	// Inside the transaction, so a failed save deletes nothing.

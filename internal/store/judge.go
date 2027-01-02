@@ -211,6 +211,9 @@ func pendingReviewsConn(ctx context.Context, conn *sql.Conn, taskType string) ([
 	return out, rows.Err()
 }
 
+// previewChars cuts a lesson or title quoted inside another response.
+const previewChars = 120
+
 type JudgeRequest struct {
 	ID        string `json:"id"` // for supersedes, the lesson that stays
 	OtherID   string `json:"other_id"`

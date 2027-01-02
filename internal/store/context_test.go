@@ -132,7 +132,7 @@ func TestContext_UserRulesAlwaysIncluded(t *testing.T) {
 	}
 }
 
-func TestContext_BrowseTierIsSnippetOnly(t *testing.T) {
+func TestContext_BrowseTierIsTitleOnly(t *testing.T) {
 	s := newTestStore(t)
 	seedContextFixture(t, s)
 
@@ -148,18 +148,10 @@ func TestContext_BrowseTierIsSnippetOnly(t *testing.T) {
 			t.Errorf("browse memory tier = %q, want browse", m.Tier)
 		}
 		if m.Learned != "" {
-			t.Errorf("browse memory must NOT include Learned body (only Snippet), got %q", m.Learned)
+			t.Errorf("browse memory must be title-only, got %q", m.Learned)
 		}
 		if m.Kind == "session_summary" {
 			t.Errorf("browse tier must not contain session_summary")
-		}
-		if m.Kind == "user_rule" {
-			// rule stubs (ADR-0011) are title-only — no snippet
-			if m.Snippet != "" {
-				t.Errorf("rule stub must not have snippet, got %q", m.Snippet)
-			}
-		} else if m.Snippet == "" {
-			t.Error("browse memory must have snippet")
 		}
 	}
 }
@@ -213,8 +205,8 @@ func TestContext_UserRuleOverflowStubs(t *testing.T) {
 		if st.Title == "" || st.ID == "" {
 			t.Error("stub must carry id + title")
 		}
-		if st.Learned != "" || st.Snippet != "" {
-			t.Errorf("stub must be title-only, got learned=%q snippet=%q", st.Learned, st.Snippet)
+		if st.Learned != "" {
+			t.Errorf("stub must be title-only, got learned=%q", st.Learned)
 		}
 	}
 	// no rule may appear in both tiers
@@ -665,9 +657,6 @@ func TestContext_DeepBrowseHasFullLessons(t *testing.T) {
 		}
 		if m.Learned == "" {
 			t.Errorf("deep browse item %s must carry its full lesson", m.ID)
-		}
-		if m.Snippet != "" {
-			t.Errorf("deep browse item must not carry snippet, got %q", m.Snippet)
 		}
 	}
 }

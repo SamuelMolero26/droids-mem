@@ -114,11 +114,10 @@ func TestE2E_SecondRunUsesFirstRunMemories(t *testing.T) {
 			Title string `json:"title"`
 		} `json:"user_rules"`
 		Browse []struct {
-			ID      string `json:"id"`
-			Kind    string `json:"kind"`
-			Title   string `json:"title"`
-			Snippet string `json:"snippet"`
-			Tier    string `json:"tier"`
+			ID    string `json:"id"`
+			Kind  string `json:"kind"`
+			Title string `json:"title"`
+			Tier  string `json:"tier"`
 		} `json:"browse"`
 	}
 	mustParseJSON(t, ctxOut, &ctxResp)

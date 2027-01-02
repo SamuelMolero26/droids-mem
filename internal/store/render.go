@@ -27,7 +27,6 @@ func writeMemories(b *strings.Builder, name string, rows []ContextMemory, now ti
 		{"id", func(m *ContextMemory) string { return ShortID(m.ID) }},
 		{"title", func(m *ContextMemory) string { return m.Title }},
 		{"learned", func(m *ContextMemory) string { return m.Learned }},
-		{"snippet", func(m *ContextMemory) string { return m.Snippet }},
 		{"age_days", func(m *ContextMemory) string { return ageDays(m.AuthoredAt, now) }},
 		{"pinned", func(m *ContextMemory) string {
 			if m.Pinned {
@@ -91,7 +90,11 @@ func RenderContext(sessionID string, r *ContextResponse, now time.Time) string {
 	}
 	if len(r.PendingReviews) > 0 {
 		b.WriteString(toon.Header("pending_reviews", len(r.PendingReviews), []string{"id", "title", "other_id", "other_title"}))
-		for _, p := range r.PendingReviews {
+		for i, p := range r.PendingReviews {
+			// One new lesson often has several reviews; its title is sent once.
+			if i > 0 && p.ID == r.PendingReviews[i-1].ID {
+				p.Title = ""
+			}
 			b.WriteString(toon.Row(ShortID(p.ID), p.Title, ShortID(p.OtherID), p.OtherTitle))
 		}
 	}

@@ -91,7 +91,7 @@ func TestContextHandler_BrowseDisclosesGet(t *testing.T) {
 	st := newTestStore(t)
 	if _, err := st.Save(context.Background(), store.SaveRequest{
 		TaskType: "helpctx", Kind: "error_resolution",
-		Title: "Browse stub", What: "visible snippet here", Learned: "the lesson", Tags: "stub",
+		Title: "Browse stub", What: "the story", Learned: "the lesson", Tags: "stub",
 	}); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestContextHandler_BrowseDisclosesGet(t *testing.T) {
 		t.Fatalf("handler err: %v", err)
 	}
 	got := okText(t, res)
-	if !strings.Contains(got, "error_resolution[1]{id,title,snippet,age_days}:") || !strings.Contains(got, "\nhelp: mem_get") {
+	if !strings.Contains(got, "error_resolution[1]{id,title,age_days}:") || !strings.Contains(got, "\nhelp: mem_get") {
 		t.Errorf("bundle = %q, want a browse table and mem_get disclosure", got)
 	}
 
@@ -457,8 +457,8 @@ func TestContextHandler_RulesBeforeRecap(t *testing.T) {
 		saveLimits(t, st, "user_rule", fmt.Sprintf("Rule %d", i), "w", fmt.Sprintf("rule%d ", i)+large)
 	}
 	saveLimits(t, st, "session_summary", "Large recap", "w", "recap "+large)
-	saveLimits(t, st, "task_pattern", "Small lesson", "small evidence", "l")
-	text := contextText(t, st, "orient")
+	saveLimits(t, st, "task_pattern", "Small lesson", "w", "small evidence")
+	text := contextText(t, st, "deep")
 	for i := range 5 {
 		if !strings.Contains(text, fmt.Sprintf("rule%d a", i)) {
 			t.Errorf("rule %d lost its text to the recap", i)
@@ -496,5 +496,26 @@ func TestContextHandler_DeepLeavesOutTheStory(t *testing.T) {
 	res, err := getHandler(st)(t.Context(), mcp.CallToolRequest{}, getArgs{ID: id})
 	if err != nil || !strings.Contains(okText(t, res), "the long story") {
 		t.Errorf("mem_get must still open the story: %v", err)
+	}
+}
+
+// At the start of a task an agent picks lessons by title. Refresh re-reads the
+// rules, so it does not repeat the reviews shown then.
+func TestContextHandler_TitlesPickLessons(t *testing.T) {
+	st := newTestStore(t)
+	saveLimits(t, st, "task_pattern", "Retry uploads", "the long story", "retry with backoff")
+	for i := range 3 {
+		saveLimits(t, st, "user_rule", fmt.Sprintf("Upload rule %d", i), "w", fmt.Sprintf("Always retry uploads with backoff, at most %d times.", i+2))
+	}
+	orient, refresh := contextText(t, st, "orient"), contextText(t, st, "refresh")
+	if !strings.Contains(orient, "task_pattern[1]{id,title,age_days}:") || !strings.Contains(orient, "Retry uploads") {
+		t.Errorf("orient must list lessons by title only: %s", orient)
+	}
+	_, reviews, _ := strings.Cut(orient, "pending_reviews[")
+	if n := strings.Count(reviews, "Upload rule 2"); n != 1 {
+		t.Errorf("the newest rule's title is sent %d times in the reviews: %s", n, reviews)
+	}
+	if strings.Contains(refresh, "pending_reviews") {
+		t.Errorf("refresh repeats the reviews: %s", refresh)
 	}
 }

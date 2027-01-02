@@ -19,18 +19,10 @@ const (
 	contextBrowse
 )
 
-type contextBodyMode uint8
-
-const (
-	contextBodyNone contextBodyMode = iota
-	contextBodyLearned
-	contextBodySnippet
-)
-
 type contextCandidate struct {
 	memory      ContextMemory
 	destination contextDestination
-	bodyMode    contextBodyMode
+	full        bool // with its lesson, not only its title
 }
 
 func buildContextResponseConn(
@@ -61,9 +53,12 @@ func buildContextResponseConn(
 		return nil, err
 	}
 	resp.UserRulesTotal = rulesTotal
-	// Set before selection so the budget accounts for it.
-	if resp.PendingReviews, err = pendingReviewsConn(ctx, conn, taskType); err != nil {
-		return nil, err
+	// Set before selection so the budget accounts for it. Refresh only re-reads
+	// the rules: the reviews were shown when the task started.
+	if mode != ModeRefresh {
+		if resp.PendingReviews, err = pendingReviewsConn(ctx, conn, taskType); err != nil {
+			return nil, err
+		}
 	}
 
 	selected := candidates
@@ -97,29 +92,18 @@ func buildContextResponseConn(
 			memory = &resp.Browse[browse]
 			browse++
 		}
-		if candidate.bodyMode == contextBodyNone {
+		if !candidate.full {
 			continue
 		}
 
-		what, learned, err := fetchContextBodyConn(ctx, conn, candidate.memory.ID)
-		if err != nil {
+		if memory.Learned, err = fetchLearnedConn(ctx, conn, candidate.memory.ID); err != nil {
 			return nil, err
 		}
-		old := *memory
-		oldStubbed := resp.StubbedCount
-		switch candidate.bodyMode {
-		case contextBodyLearned:
-			memory.Learned = learned
-			resp.StubbedCount--
-		case contextBodySnippet:
-			memory.Snippet = snippet(what, browseSnippetChars)
-		}
-
+		resp.StubbedCount--
 		if !contextFits(resp, MaxContextPayloadBytes) {
-			*memory = old
-			resp.StubbedCount = oldStubbed
+			memory.Learned = ""
+			resp.StubbedCount++
 			budgetConstrained = true
-			continue
 		}
 	}
 
@@ -160,17 +144,15 @@ func fetchContextCandidatesConn(
 		return nil, nil, 0, err
 	}
 	for i, rule := range rules {
-		destination := contextUserRules
-		bodyMode := contextBodyLearned
+		destination, full := contextUserRules, true
 		if mode == ModeOrient && i >= maxAlwaysTierUserRules {
-			destination = contextBrowse
-			bodyMode = contextBodyNone
+			destination, full = contextBrowse, false
 			rule.Tier = "browse"
 		}
 		candidates = append(candidates, contextCandidate{
 			memory:      rule,
 			destination: destination,
-			bodyMode:    bodyMode,
+			full:        full,
 		})
 	}
 
@@ -180,7 +162,7 @@ func fetchContextCandidatesConn(
 		candidates = slices.Insert(candidates, min(len(candidates), maxAlwaysTierUserRules), contextCandidate{
 			memory:      last[0],
 			destination: contextLastSession,
-			bodyMode:    contextBodyLearned,
+			full:        true,
 		})
 		expected["session_summary"] = 1
 	}
@@ -190,10 +172,8 @@ func fetchContextCandidatesConn(
 	}
 
 	errorLimit, taskLimit := browseErrorLimit, browseTaskLimit
-	bodyMode := contextBodySnippet
 	if mode == ModeDeep {
 		errorLimit, taskLimit = deepErrorLimit, deepTaskLimit
-		bodyMode = contextBodyLearned
 	}
 	errorsMetadata, err := fetchContextMetadataConn(ctx, conn, ftsQuery, taskType, "error_resolution", errorLimit, "browse")
 	if err != nil {
@@ -209,7 +189,7 @@ func fetchContextCandidatesConn(
 		candidates = append(candidates, contextCandidate{
 			memory:      memory,
 			destination: contextBrowse,
-			bodyMode:    bodyMode,
+			full:        mode == ModeDeep,
 		})
 	}
 	return candidates, expected, rulesTotal, nil
@@ -350,14 +330,10 @@ func fetchContextMetadataConn(
 	return out, nil
 }
 
-func fetchContextBodyConn(ctx context.Context, conn *sql.Conn, id string) (what, learned string, err error) {
-	err = conn.QueryRowContext(ctx, `
-		SELECT what, learned
-		FROM memories
-		WHERE id = ?
-	`, id).Scan(&what, &learned)
-	if err != nil {
-		return "", "", fmt.Errorf("fetch context body %s: %w", id, err)
+func fetchLearnedConn(ctx context.Context, conn *sql.Conn, id string) (string, error) {
+	var learned string
+	if err := conn.QueryRowContext(ctx, `SELECT learned FROM memories WHERE id = ?`, id).Scan(&learned); err != nil {
+		return "", fmt.Errorf("fetch lesson %s: %w", id, err)
 	}
-	return what, learned, nil
+	return learned, nil
 }
