@@ -53,12 +53,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first open (schema v12); no row is removed.
 
 ### Added
-- **Memory works on its own in Codex.** `droids-mem install --host codex` now adds
-  the session hooks to `~/.codex/hooks.json`, next to any other hooks there:
-  related memories on each prompt, code graph guidance, and automatic recap
-  requests after eight `apply_patch` calls. Checkpoint writes use their own
-  approval through `mem_checkpoint` and keep manual recaps intact. Codex runs
-  the hooks after you trust them with `/hooks` (#317).
+- **Memory works on its own in Codex.** `droids-mem install --host codex` adds
+  prompt recall, code graph guidance, and automatic recap requests to
+  Codex's `hooks.json`. The recap threshold is eight `apply_patch` calls.
+  The `mem_checkpoint` tool has its own approval and keeps manual recaps intact.
+  Codex runs the hooks after you trust them with `/hooks` (#317).
 - **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
   one default `mem_context` call adds, per tier, for the five costliest projects,
   and warns above 10,000.
@@ -131,7 +130,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the same session are the first to expire.
 - **`uninstall --host codex` no longer leaves Codex unable to start.** Tool
   approvals were left behind without their server, which Codex rejects as an
-  invalid config (#317).
+  invalid config. Uninstall removes the server's approvals and preserves
+  unrelated hooks in shared groups (#317).
+- **Codex installation respects `CODEX_HOME`.** Reinstall repairs moved binary
+  paths and keeps hooks and MCP aligned when droids-mem uses a custom store or
+  project binding (#317).
 - **A blank filter no longer means "everything".** `prune --kind <kind>
   --task-type "$UNSET" --apply` deleted that kind from every project. `prune`,
   `list` and `search` now refuse a blank `--task-type`, `--kind` or `--id` with

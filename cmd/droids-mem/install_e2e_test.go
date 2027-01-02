@@ -17,7 +17,7 @@ func runInstall(t *testing.T, home string, args ...string) []byte {
 	t.Helper()
 	var env []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "HOME=") {
+		if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "CODEX_HOME=") {
 			env = append(env, kv)
 		}
 	}
@@ -256,7 +256,8 @@ func fakeClaude(t *testing.T, home string) (logPath string, env []string) {
 	}
 
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PATH=") {
+		if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PATH=") &&
+			!strings.HasPrefix(kv, "CODEX_HOME=") {
 			env = append(env, kv)
 		}
 	}
@@ -379,7 +380,7 @@ func TestE2E_InstallCodexFailureLeavesNoAgentsMd(t *testing.T) {
 	}
 
 	cmd := exec.Command(binaryPath, "install", "--host", "codex", "--project")
-	cmd.Env = append(os.Environ(), "HOME="+home)
+	cmd.Env = append(os.Environ(), "HOME="+home, "CODEX_HOME=")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err == nil {
@@ -422,7 +423,7 @@ func TestE2E_UninstallCodexProjectRemovesGraphBlock(t *testing.T) {
 func TestE2E_InstallAllSkipsGraphBlockWithoutMCP(t *testing.T) {
 	home := t.TempDir()
 	cmd := exec.Command(binaryPath, "install", "--all")
-	cmd.Env = append(os.Environ(), "HOME="+home, "PATH="+t.TempDir()) // no claude CLI
+	cmd.Env = append(os.Environ(), "HOME="+home, "CODEX_HOME=", "PATH="+t.TempDir()) // no claude CLI
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)

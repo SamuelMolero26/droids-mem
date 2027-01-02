@@ -50,9 +50,9 @@ droids-mem install --host opencode
 
 For Codex this also adds hooks for prompt recall, code graph guidance, and an
 automatic recap after eight `apply_patch` calls in a bound project. Open Codex
-and trust the hooks with `/hooks`. Read-only tools run without approval. To let
-`codex exec` record automatic recaps, approve the checkpoint tool in Codex's
-`config.toml`:
+and trust the hooks with `/hooks`. Read-only tools run without approval. To enable
+automatic recaps from `codex exec`, add this checkpoint approval to
+`$CODEX_HOME/config.toml` (default `~/.codex/config.toml`):
 
 ```toml
 [mcp_servers.droids-mem.tools.mem_checkpoint]
