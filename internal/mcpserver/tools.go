@@ -252,7 +252,7 @@ func getToolDef() mcp.Tool {
 
 func getHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, getArgs) (*mcp.CallToolResult, error) {
 	return func(ctx context.Context, _ mcp.CallToolRequest, a getArgs) (*mcp.CallToolResult, error) {
-		m, err := st.Get(ctx, a.ID)
+		m, err := st.GetReadOnly(ctx, a.ID)
 		if err != nil {
 			return toolErr(err), nil
 		}

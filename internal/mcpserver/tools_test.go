@@ -172,6 +172,49 @@ func TestGetHandler_NotFound(t *testing.T) {
 	}
 }
 
+func TestGetHandler_ReadOnlyWithShortIDAndRelations(t *testing.T) {
+	ctx := t.Context()
+	st := newTestStore(t).ForProject("handlertest")
+	req := store.SaveRequest{
+		TaskType: "handlertest", Kind: "user_rule", Title: "Indentation",
+		What: "project source files", Learned: "Use tabs not spaces",
+	}
+	first, err := st.Save(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Learned = "Use spaces not tabs"
+	second, err := st.Save(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.Judge(ctx, store.JudgeRequest{ID: second.ID, OtherID: first.ID, Verdict: "conflicts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shortID := store.ShortID(first.ID)
+	res, err := getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: shortID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got store.Memory
+	if err := json.Unmarshal([]byte(okText(t, res)), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != shortID || got.Learned != "Use tabs not spaces" || len(got.Related) != 1 ||
+		got.Related[0].ID != store.ShortID(second.ID) || got.Related[0].Verdict != "conflicts" {
+		t.Fatalf("mem_get payload lost the lesson or its relation: %+v", got)
+	}
+	row, err := st.GetRow(ctx, first.ID)
+	if err != nil || row == nil {
+		t.Fatalf("verify persisted row: %v, %v", row, err)
+	}
+	if row.ExpandCount != 0 || row.LastExpandedAt != 0 {
+		t.Fatalf("mem_get changed stored expansion signals: count=%d, timestamp=%d", row.ExpandCount, row.LastExpandedAt)
+	}
+}
+
 // Corpus recent_sessions is the agent-facing recency timeline: manual
 // summaries (the only kind MCP mem_save produces) must appear alongside
 // autos, newest first, each labeled with its origin. A non-summary memory
