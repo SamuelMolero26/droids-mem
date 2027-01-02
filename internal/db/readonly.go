@@ -25,9 +25,12 @@ func OpenReadOnly() (*sql.DB, error) {
 		return nil, err
 	}
 	version, err := readUserVersion(conn)
-	if err != nil || version != CurrentSchemaVersion {
+	if err == nil && version != CurrentSchemaVersion {
+		err = fmt.Errorf("database is at schema v%d but this binary supports v%d: update droids-mem", version, CurrentSchemaVersion)
+	}
+	if err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("cannot verify database schema v%d", CurrentSchemaVersion)
+		return nil, err
 	}
 	return conn, nil
 }
