@@ -520,3 +520,59 @@ func TestE2E_InstallAllProjectReportsIndexOnce(t *testing.T) {
 		t.Errorf("AGENTS.md graph block count = %d, want 1", n)
 	}
 }
+
+// Codex reads the same hook format as Claude Code, from its own file. Hooks of
+// other tools in that file are the user's and must survive both commands.
+func TestE2E_CodexHooks(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".codex", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"other-tool"}]}]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	type resp struct {
+		Status   string   `json:"status"`
+		Hooks    string   `json:"hooks"`
+		Added    []string `json:"events_added"`
+		NextStep string   `json:"next_step"`
+	}
+	var first, second resp
+	mustParseJSON(t, runInstall(t, home, "install", "--host", "codex"), &first)
+	if first.Status != "installed" || first.Hooks != path || len(first.Added) != 6 || !strings.Contains(first.NextStep, "/hooks") {
+		t.Errorf("install = %+v, want 6 events and the trust step", first)
+	}
+	installed := read()
+	if n := strings.Count(installed, " session hook"); n != 6 || !strings.Contains(installed, "other-tool") {
+		t.Errorf("hooks.json has %d of our hooks, or lost the other one:\n%s", n, installed)
+	}
+	mustParseJSON(t, runInstall(t, home, "install", "--host", "codex"), &second)
+	if second.Status != "already_installed" || len(second.Added) != 0 || second.NextStep != "" || read() != installed {
+		t.Errorf("a second install changed something: %+v", second)
+	}
+	// Hooks that go missing are restored although the MCP server is registered.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	var again resp
+	mustParseJSON(t, runInstall(t, home, "install", "--host", "codex"), &again)
+	if again.Status != "installed" || len(again.Added) != 6 {
+		t.Errorf("hooks were not restored: %+v", again)
+	}
+	if err := os.WriteFile(path, []byte(installed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runInstall(t, home, "uninstall", "--host", "codex")
+	if left := read(); strings.Contains(left, "session hook") || !strings.Contains(left, "other-tool") {
+		t.Errorf("uninstall left:\n%s", left)
+	}
+}

@@ -69,7 +69,9 @@ func newInstallCmd() *cobra.Command {
 			"--host codex|opencode registers droids-mem as a stdio MCP server in\n" +
 			"that host's config instead (codex: ~/.codex/config.toml; opencode:\n" +
 			"~/.config/opencode/opencode.json) and, with --project, appends the\n" +
-			"code-graph guidance to ./AGENTS.md. Idempotent; --all not supported.\n\n" +
+			"code-graph guidance to ./AGENTS.md. Codex also gets the session hooks\n" +
+			"in ~/.codex/hooks.json; trust them there with /hooks. Idempotent;\n" +
+			"--all not supported.\n\n" +
 			"--all also appends the code-graph guidance to CLAUDE.md.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			self, err := os.Executable()
@@ -79,7 +81,7 @@ func newInstallCmd() *cobra.Command {
 			}
 			if host != "claude" {
 				if all {
-					writeError("usage", "--all is Claude-only; --host "+host+" just registers the stdio MCP server", false)
+					writeError("usage", "--all is Claude-only; run install --host "+host+" without it", false)
 					exitWith(ExitUsage)
 				}
 				return installHost(host, self, printOnly, project)
@@ -166,15 +168,16 @@ const codexMCPMarker = "[mcp_servers.droids-mem]"
 
 // installHost registers droids-mem as a stdio MCP server in a non-Claude
 // host's config (ADR-0019). Per-host difference is data — a config snippet +
-// a target path — not logic; the stdio instructions string carries the
-// self-save summary protocol, so no hook wiring is required for parity.
+// a target path — not logic. The stdio instructions string carries the self-save
+// summary protocol for hosts without hooks.
 func installHost(host, self string, printOnly, project bool) error {
 	var res map[string]any
 	var err error
 	switch host {
 	case "codex":
 		if printOnly {
-			fmt.Println(codexMCPBlock(self))
+			fmt.Printf("# ~/.codex/config.toml\n%s\n# ~/.codex/hooks.json\n", codexMCPBlock(self))
+			writeJSON(buildHooksBlock(self + " session hook"))
 			return nil
 		}
 		res, err = installCodex(self)
@@ -203,8 +206,10 @@ func installHost(host, self string, printOnly, project bool) error {
 	return nil
 }
 
-// installCodex appends the [mcp_servers.droids-mem] table to
-// ~/.codex/config.toml. Append-if-absent keeps us dependency-free: TOML
+// installCodex adds the session hooks to ~/.codex/hooks.json, which has the same
+// shape as Claude Code's settings, and appends the [mcp_servers.droids-mem] table
+// to ~/.codex/config.toml. Hooks go first, so a hooks.json that does not parse
+// fails the install before anything is written. Append-if-absent keeps us dependency-free: TOML
 // tables are order-independent at top level, and the marker check makes
 // re-runs no-ops. We never rewrite the user's existing config.
 func installCodex(self string) (map[string]any, error) {
@@ -213,13 +218,23 @@ func installCodex(self string) (map[string]any, error) {
 		return nil, fmt.Errorf("resolve home dir: %w", err)
 	}
 	path := filepath.Join(home, ".codex", "config.toml")
-	res := map[string]any{"host": "codex", "config": path}
+	hooksPath := codexHooksPath(home)
+	added, err := mergeHooksInto(hooksPath, self+" session hook")
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]any{"host": "codex", "config": path, "hooks": hooksPath, "events_added": added, "status": "installed"}
+	if len(added) > 0 {
+		res["next_step"] = "open Codex and run /hooks to review and trust the droids-mem hooks; Codex skips them until then"
+	}
 	existing, err := os.ReadFile(path) // #nosec G304 -- fixed config location, not user input
 	if err != nil && !os.IsNotExist(err) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	if strings.Contains(string(existing), codexMCPMarker) {
-		res["status"] = "already_installed"
+		if len(added) == 0 {
+			res["status"] = "already_installed"
+		}
 		return res, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
@@ -238,8 +253,11 @@ func installCodex(self string) (map[string]any, error) {
 	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
 		return nil, fmt.Errorf("write %s: %w", path, err)
 	}
-	res["status"] = "installed"
 	return res, nil
+}
+
+func codexHooksPath(home string) string {
+	return filepath.Join(home, ".codex", "hooks.json")
 }
 
 func opencodeEntry(self string) map[string]any {
@@ -534,6 +552,9 @@ func mergeHooksInto(path, hookCmd string) ([]string, error) {
 		}
 		hooks[e.name] = kept
 		added = append(added, e.name)
+	}
+	if len(added) == 0 {
+		return added, nil
 	}
 	settings["hooks"] = hooks
 

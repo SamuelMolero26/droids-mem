@@ -37,6 +37,7 @@ type graphSymbolArgs struct {
 
 func graphSymbolToolDef() mcp.Tool {
 	return mcp.NewTool("graph_symbol",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("One symbol's source, callers and callees in Go or Python/TS/JS/Swift (heuristic); use instead of grep. A task phrase returns matching qnames. Before editing: direction=up depth=3; if transitive_callers > 10, keep compatibility."),
 		mcp.WithString("repo", mcp.Required(),
 			mcp.Description("Absolute project root.")),
@@ -84,6 +85,7 @@ type graphPackageArgs struct {
 
 func graphPackageToolDef() mcp.Tool {
 	return mcp.NewTool("graph_package",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Exported signatures of a package or directory. '.' is the repo overview."),
 		mcp.WithString("repo", mcp.Required(),
 			mcp.Description("Absolute project root.")),
@@ -118,6 +120,7 @@ type graphBuildWaitArgs struct {
 
 func graphBuildWaitToolDef() mcp.Tool {
 	return mcp.NewTool("graph_build_wait",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Wait for the graph rebuild after a result says changed: true. completed: false means timeout."),
 		mcp.WithString("repo", mcp.Required(),
 			mcp.Description("Absolute project root.")),

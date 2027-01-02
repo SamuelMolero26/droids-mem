@@ -300,3 +300,39 @@ func TestE2E_HookSessionEndRetainsStageOnSaveFailure(t *testing.T) {
 		t.Fatalf("SessionEnd removed stage after failed save: %v", err)
 	}
 }
+
+// Codex reports an edit as apply_patch, and its sandbox blocks the stage
+// command, so there the recap goes through mem_save. It is asked for once per
+// IntakeThreshold edits: nothing tells the hook whether the agent saved one.
+func TestE2E_HookCodexRecapRequest(t *testing.T) {
+	home := t.TempDir()
+	db := filepath.Join(t.TempDir(), "mem.db")
+	edits := func(n int) {
+		for range n {
+			sessStdin(t, home, db, `{"hook_event_name":"PostToolUse","session_id":"thr","turn_id":"t","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch"}}`, "session", "hook")
+		}
+	}
+	stop := func() string {
+		return strings.TrimSpace(string(sessStdin(t, home, db, `{"hook_event_name":"Stop","session_id":"thr","turn_id":"t","stop_hook_active":false}`, "session", "hook")))
+	}
+	edits(state.IntakeThreshold - 1)
+	if got := stop(); got != "" {
+		t.Errorf("asked before %d edits: %s", state.IntakeThreshold, got)
+	}
+	edits(1)
+	var dec struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason"`
+	}
+	mustParseJSON(t, []byte(stop()), &dec)
+	if dec.Decision != "block" || !strings.Contains(dec.Reason, "mem_save") || strings.Contains(dec.Reason, "session stage") {
+		t.Errorf("recap request = %+v, want one that uses mem_save", dec)
+	}
+	if got := stop(); got != "" {
+		t.Errorf("asked again on the next turn: %s", got)
+	}
+	edits(state.IntakeThreshold)
+	if stop() == "" {
+		t.Error("not asked again after as many new edits")
+	}
+}

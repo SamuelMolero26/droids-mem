@@ -316,6 +316,18 @@ func ChangeCount(ccID string) (int, error) {
 	return n, nil
 }
 
+// ResetChanges starts the meaningful-change tally over.
+func ResetChanges(ccID string) error {
+	path, err := sessionPath(ccID, countExt)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reset change count: %w", err)
+	}
+	return nil
+}
+
 // IncrementChange bumps and returns the meaningful-change tally for a CC session.
 func IncrementChange(ccID string) (int, error) {
 	if err := ensureSessionsDir(); err != nil {

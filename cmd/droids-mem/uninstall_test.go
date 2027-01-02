@@ -122,3 +122,14 @@ func TestRemoveGraphBlock_RoundTrip(t *testing.T) {
 		t.Errorf("missing file = %q, want already_absent", status)
 	}
 }
+
+// Codex stores tool approvals in tables under the server's own. Left behind,
+// they describe a server without a command, and Codex refuses to start.
+func TestStripTOMLTable_RemovesSubtables(t *testing.T) {
+	in := "model = \"m\"\n\n[mcp_servers.droids-mem]\ncommand = \"x\"\n\n[mcp_servers.droids-mem.tools.mem_save]\napproval_mode = \"approve\"\n\n" +
+		"[mcp_servers.droids-mem-web]\ncommand = \"y\"\n\n[mcp_servers.droids-mem.env]\nA = \"1\"\n\n[tui]\ntheme = \"dark\"\n"
+	want := "model = \"m\"\n\n[mcp_servers.droids-mem-web]\ncommand = \"y\"\n\n[tui]\ntheme = \"dark\"\n"
+	if got, ok := stripTOMLTable(in, codexMCPMarker); !ok || got != want {
+		t.Errorf("got %t:\n%s\nwant:\n%s", ok, got, want)
+	}
+}

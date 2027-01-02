@@ -48,6 +48,17 @@ droids-mem install --host codex
 droids-mem install --host opencode
 ```
 
+For Codex this also adds the session hooks: related memories on each prompt, code
+graph guidance, and a request for a recap after 8 file edits. Open Codex and run
+`/hooks` once to trust them; Codex skips them until then. Tools that only read run
+without asking. Saving a memory asks for your approval, so `codex exec`, which
+cannot ask, needs this in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.droids-mem.tools.mem_save]
+approval_mode = "approve"
+```
+
 These integrations use MCP over stdio. The host starts and stops the process, so
 there is no daemon, port, or bearer token to manage.
 

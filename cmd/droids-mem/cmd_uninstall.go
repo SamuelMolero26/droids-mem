@@ -41,11 +41,11 @@ func newUninstallCmd() *cobra.Command {
 			"--purge additionally deletes the state dir (~/.droids-mem/: mem.db,\n" +
 			"token, mcp.pid) — the destructive clean-slate. Implies --all's teardown.\n\n" +
 			"--host codex|opencode removes the stdio MCP registration from that\n" +
-			"host's config instead. Idempotent; --all/--purge not supported there.",
+			"host's config instead, and the session hooks from Codex. Idempotent; --all/--purge not supported there.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if host != "claude" {
 				if all || purge {
-					writeError("usage", "--all/--purge are Claude-only; --host "+host+" just removes the stdio MCP registration", false)
+					writeError("usage", "--all/--purge are Claude-only; run uninstall --host "+host+" without them", false)
 					exitWith(ExitUsage)
 				}
 				return uninstallHost(host, project)
@@ -349,7 +349,8 @@ func uninstallHost(host string, project bool) error {
 	return nil
 }
 
-// uninstallCodex removes the [mcp_servers.droids-mem] table from config.toml
+// uninstallCodex removes the session hooks from hooks.json and the
+// [mcp_servers.droids-mem] table from config.toml
 // by a marker→boundary scan (the table embeds the binary path, so an exact
 // match would miss after a binary move; ADR-0024 §5).
 func uninstallCodex() (map[string]any, error) {
@@ -358,7 +359,14 @@ func uninstallCodex() (map[string]any, error) {
 		return nil, fmt.Errorf("resolve home dir: %w", err)
 	}
 	path := filepath.Join(home, ".codex", "config.toml")
-	res := map[string]any{"host": "codex", "config": path, "status": "already_absent"}
+	removed, err := removeHooksFrom(codexHooksPath(home))
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]any{"host": "codex", "config": path, "events_removed": removed, "status": "already_absent"}
+	if len(removed) > 0 {
+		res["status"] = "uninstalled"
+	}
 	b, err := os.ReadFile(path) // #nosec G304 -- fixed config location, not user input
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -366,8 +374,8 @@ func uninstallCodex() (map[string]any, error) {
 		}
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	next, removed := stripTOMLTable(string(b), codexMCPMarker)
-	if !removed {
+	next, found := stripTOMLTable(string(b), codexMCPMarker)
+	if !found {
 		return res, nil
 	}
 	// #nosec G703 -- path is a fixed config location, not user input
@@ -378,29 +386,27 @@ func uninstallCodex() (map[string]any, error) {
 	return res, nil
 }
 
-// stripTOMLTable removes the table headed by marker (a full-line `[table]`)
-// through the line before the next top-level `[` header or EOF. Line-based,
-// no TOML dependency — top-level tables are order-independent so this is safe.
+// stripTOMLTable removes the table headed by marker (a full-line `[table]`) and
+// its subtables, each through the line before the next `[` header or EOF. Codex
+// keeps tool approvals in subtables and does not start when they outlive their
+// server. Line-based, no TOML dependency — top-level tables are
+// order-independent so this is safe.
 func stripTOMLTable(content, marker string) (string, bool) {
-	lines := strings.Split(content, "\n")
-	start := -1
-	for i, ln := range lines {
-		if strings.TrimSpace(ln) == marker {
-			start = i
-			break
+	subtable := strings.TrimSuffix(marker, "]") + "."
+	var kept []string
+	found, skipping := false, false
+	for line := range strings.SplitSeq(content, "\n") {
+		if header := strings.TrimSpace(line); strings.HasPrefix(header, "[") {
+			skipping = header == marker || strings.HasPrefix(header, subtable)
+			found = found || skipping
+		}
+		if !skipping {
+			kept = append(kept, line)
 		}
 	}
-	if start == -1 {
+	if !found {
 		return content, false
 	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	kept := append(lines[:start:start], lines[end:]...)
 	return strings.Join(kept, "\n"), true
 }
 
