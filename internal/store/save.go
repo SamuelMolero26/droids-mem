@@ -356,17 +356,17 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		surfaced = append(surfaced, Related{ID: r.ID, Title: r.Title, Snippet: snippet(r.Learned, browseSnippetChars)})
 	}
 
-	// prune inside the txn so the rolling-window cap is atomic with insert.
-	// session_summary retention splits by origin (ADR-0016): manual summaries
-	// keep newest-5 per task_type; auto summaries keep a global newest-M budget
-	// evicted value-aware by the Expand signal.
+	// Prune inside the transaction so each project's recap cap is atomic with the insert.
 	if req.Kind == "session_summary" {
-		if req.Origin == "auto" {
-			if err := pruneAutoSummariesConn(ctx, conn); err != nil {
+		switch {
+		case req.Origin == "auto" && req.Scope == "personal":
+			if err := pruneAutoSummariesConn(ctx, conn, req.TaskType); err != nil {
 				return nil, fmt.Errorf("prune auto summaries: %w", err)
 			}
-		} else if err := pruneSessionSummariesConn(ctx, conn, req.TaskType); err != nil {
-			return nil, fmt.Errorf("prune session summaries: %w", err)
+		case req.Origin == "manual":
+			if err := pruneSessionSummariesConn(ctx, conn, req.TaskType); err != nil {
+				return nil, fmt.Errorf("prune session summaries: %w", err)
+			}
 		}
 	}
 
@@ -474,14 +474,7 @@ func endTxn(ctx context.Context, conn *sql.Conn, dryRun bool) error {
 
 const maxSessionSummaries = 5
 
-// maxAutoSummaries (M) is the global budget for origin='auto' session summaries;
-// autoSummaryGrace (K) is the cold-start window protected from value-eviction.
-// K < M is required (ADR-0016 pt 6). Hardcoded constants for v1, consistent with
-// the hardcoded context-tier sizes.
-const (
-	maxAutoSummaries = 30
-	autoSummaryGrace = 5
-)
+const maxAutoSummaries = 30
 
 // pruneSessionSummariesConn enforces the per-task_type newest-5 cap for MANUAL
 // session summaries. Scoped to origin='manual' so it never evicts an auto
@@ -510,39 +503,21 @@ func pruneSessionSummariesConn(ctx context.Context, conn *sql.Conn, taskType str
 	return err
 }
 
-// pruneAutoSummariesConn enforces the global newest-M budget for origin='auto'
-// session summaries, evicting value-aware via the Expand signal (ADR-0016 pt 6).
-// The keep set is the M most-keepable autos ranked, highest first, by:
-//  1. inside the newest-K by created_at (cold-start grace — always kept),
-//  2. ever-expanded over never-expanded (proven value),
-//  3. warmer last_expanded_at (LRU; SQLite sorts NULL last under DESC),
-//  4. newer created_at.
-//
-// Everything outside that set is deleted — which reproduces the eviction
-// precedence: never-expanded-outside-K-oldest dies first, then
-// expanded-outside-K-coldest, then (only if all rows sit inside K) oldest
-// overall. M is the hard cap; K is a shield, not a veto.
-func pruneAutoSummariesConn(ctx context.Context, conn *sql.Conn) error {
+// pruneAutoSummariesConn keeps one project's latest session recaps ahead of
+// older recaps from those sessions. The ID breaks same-second recording ties.
+func pruneAutoSummariesConn(ctx context.Context, conn *sql.Conn, project string) error {
 	_, err := conn.ExecContext(ctx, `
-		DELETE FROM memories
-		WHERE kind = 'session_summary' AND origin = 'auto'
-		AND id NOT IN (
-			SELECT id FROM memories
-			WHERE kind = 'session_summary' AND origin = 'auto'
-			ORDER BY
-				(CASE WHEN id IN (
-					SELECT id FROM memories
-					WHERE kind = 'session_summary' AND origin = 'auto'
-					ORDER BY created_at DESC, id DESC
-					LIMIT ?
-				) THEN 1 ELSE 0 END) DESC,
-				(CASE WHEN expand_count > 0 THEN 1 ELSE 0 END) DESC,
-				last_expanded_at DESC,
-				created_at DESC,
-				id DESC
-			LIMIT ?
+		DELETE FROM memories WHERE id IN (
+			SELECT id FROM (
+				SELECT id, created_at,
+				       row_number() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) > 1 AS older
+				FROM memories
+				WHERE task_type = ? AND kind = 'session_summary' AND origin = 'auto' AND scope = 'personal'
+			)
+			ORDER BY older, created_at DESC, id DESC
+			LIMIT -1 OFFSET ?
 		)
-	`, autoSummaryGrace, maxAutoSummaries)
+	`, project, maxAutoSummaries)
 	return err
 }
 
