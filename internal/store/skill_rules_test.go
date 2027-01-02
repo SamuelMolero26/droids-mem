@@ -3,6 +3,7 @@ package store_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -104,6 +105,35 @@ func TestSkillRulesBounded(t *testing.T) {
 	if b, err := s.SkillRules(t.Context(), skill); err != nil || len(b.Rules) != 5 || !b.Incomplete {
 		t.Fatalf("overflow: %+v %v", b, err)
 	}
+}
+
+// An approval that stopped counting must not look like one never given.
+func TestSkillRulesNeedReview(t *testing.T) {
+	s := newTestStore(t).ForProject("go_style")
+	ids := map[string]string{}
+	rule := func(name string) store.SaveRequest { return userRule("Rule "+name, "Learned "+name) }
+	for _, verdict := range []string{"applicable", "not_applicable", "unsure", ""} {
+		ids[verdict] = mustSave(t, s, rule(verdict)).ID
+		review(t, s, ids[verdict], verdict)
+	}
+	check := func(name string, ref store.SkillRef, rules int, verdicts ...string) {
+		t.Helper()
+		var want []string
+		for _, v := range verdicts {
+			want = append(want, ids[v])
+		}
+		slices.Sort(want)
+		b, err := s.SkillRules(t.Context(), ref)
+		if err != nil || len(b.Rules) != rules || !slices.Equal(b.NeedsReview, want) {
+			t.Errorf("%s: %+v %v, want %d rules and %v to review", name, b, err, rules, want)
+		}
+	}
+	check("unfinished review", skill, 1, "")
+	check("edited skill", store.SkillRef{Path: skill.Path, Revision: "v2"}, 0, "applicable", "")
+	edited := rule("applicable")
+	edited.Force, edited.What = true, "New scope"
+	mustSave(t, s, edited)
+	check("edited rule", skill, 0, "applicable", "")
 }
 
 // Rules are stored by raw size but delivered JSON-escaped, so five valid rules

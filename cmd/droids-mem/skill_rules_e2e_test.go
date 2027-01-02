@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -83,9 +84,51 @@ func TestE2E_SkillRules(t *testing.T) {
 	dir = original
 	run(2, "skill-rules", "refresh", "../rules/"+path)
 	run(2, "skill-rules", "judge", path, saved.ID, review.Ticket, "maybe")
-	run(3, "skill-rules", "review", path, "mem_missing")
+	// Agents see 8-character ids, so the error has to point at the full ones.
+	run(3, "skill-rules", "review", path, strings.ToLower(saved.ID[len(saved.ID)-8:]))
+	if !strings.Contains(stderr.String(), "list --kind user_rule") {
+		t.Fatalf("short id: %s", stderr.String())
+	}
+	if run(3, "skill-rules", "refresh", ".opencode/skills/typo/SKILL.md"); !strings.Contains(stderr.String(), "not_found") {
+		t.Fatalf("missing skill file: %s", stderr.String())
+	}
 	writeSkill("Different job.")
 	assertVisible(false)
+	var bundle struct {
+		NeedsReview []string `json:"needs_review"`
+	}
+	mustParseJSON(t, run(0, "skill-rules", "refresh", path), &bundle)
+	if !slices.Equal(bundle.NeedsReview, []string{saved.ID}) {
+		t.Fatalf("withdrawn approval not reported: %v", bundle.NeedsReview)
+	}
+	// Git rewrites the file with a new modification time on a branch switch.
+	writeSkill("Inspect fixtures.")
+	assertVisible(true)
+	// Another worktree holding the same file keeps the approval.
+	for _, args := range [][]string{
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "init"},
+		{"worktree", "add", "-q", filepath.Join(work, "tree")},
+	} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	dir = filepath.Join(work, "tree")
+	writeSkill("Inspect fixtures.")
+	assertVisible(true)
+	// Packages of one checkout can each have a skill at the same relative path.
+	for _, pkg := range []string{"a", "b"} {
+		dir = filepath.Join(original, "packages", pkg)
+		writeSkill("Package " + pkg)
+		mustParseJSON(t, run(0, "skill-rules", "review", path, saved.ID), &review)
+		run(0, "skill-rules", "judge", path, saved.ID, review.Ticket, "applicable")
+	}
+	dir = filepath.Join(original, "packages", "a")
+	assertVisible(true)
+	dir = original
+	if out := run(0, "skill-rules", "refresh", "packages/a/"+path); !bytes.Contains(out, []byte("Use isolated fixtures.")) {
+		t.Fatalf("same skill from the checkout root: %s", out)
+	}
 	dir = gitInit(t, filepath.Join(work, "clone", "rules"))
 	writeSkill("Inspect fixtures.")
 	for _, args := range [][]string{{"refresh", path}, {"review", path, saved.ID}} {

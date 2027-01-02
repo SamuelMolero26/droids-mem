@@ -12,7 +12,7 @@ var schemaDefinitions = map[string]any{
 		"subcommands": map[string]string{
 			"review FILE ID":               "Suspend previous verdict and return rule, skill revision and single-use ticket.",
 			"judge FILE ID TICKET VERDICT": "Record applicable, not_applicable or unsure.",
-			"refresh FILE":                 "Read up to five approved rules as {rules:[{id,learned}],incomplete:bool} without recording usage.",
+			"refresh FILE":                 "Read up to five approved rules as {rules:[{id,learned}],incomplete:bool,needs_review:[id]} without recording usage.",
 		},
 		"encoded_response_max_bytes": store.MaxContextResponseBytes,
 	},

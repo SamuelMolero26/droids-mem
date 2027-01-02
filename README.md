@@ -116,8 +116,10 @@ droids-mem skill-rules refresh .opencode/skills/audit/SKILL.md          # what a
 ```
 
 Editing the rule or the skill file withdraws the approval until you review it
-again. Only the last reviewed checkout holds an approval: reviewing the same
-rule in another worktree withdraws it from the first.
+again; `refresh` lists such rules in `needs_review`. Approvals follow the exact
+skill text, so switching branches or using another worktree keeps them. If two
+worktrees have different versions of a skill, only the last one reviewed holds
+the approval.
 
 For OpenCode 2, copy [`adapter.js`](integrations/opencode/adapter.js) into the
 project's `.opencode/plugins/`. When you attach exactly one project skill to a

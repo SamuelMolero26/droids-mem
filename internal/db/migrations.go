@@ -441,7 +441,6 @@ CREATE TABLE IF NOT EXISTS skill_rules (
     verdict TEXT NOT NULL CHECK(verdict IN ('pending','applicable','not_applicable','unsure','stale')),
     PRIMARY KEY(task_type, skill, rule_id)
 );
-CREATE INDEX IF NOT EXISTS idx_skill_rules_lookup ON skill_rules(task_type, skill, revision, verdict, rule_id);
 CREATE INDEX IF NOT EXISTS idx_skill_rules_memory ON skill_rules(rule_id);
 CREATE TRIGGER IF NOT EXISTS skill_rules_ad AFTER DELETE ON memories BEGIN
     DELETE FROM skill_rules WHERE rule_id = OLD.id;

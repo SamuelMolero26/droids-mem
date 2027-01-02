@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/samuelmolero26/droids-mem/internal/db"
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -21,8 +24,9 @@ func newSkillRulesCmd(a *app) *cobra.Command {
 		Long: `Run from the directory your agent host opens. FILE is a relative SKILL.md path.
 Use full user_rule IDs (droids-mem list --kind user_rule). Starting a review
 suspends any earlier judgment until you judge again. Editing the rule or the
-skill file requires a new review. Only the last reviewed checkout holds the
-approval: reviewing in another worktree withdraws it from the first.
+skill file requires a new review; restoring the exact skill text restores the
+approval. Worktrees with the same skill text share it. If their texts differ,
+only the last one reviewed holds it.
 The project comes from the Git checkout; DROIDS_MEM_PROJECT is not used.
 refresh is read-only and never claims a project.`,
 	}
@@ -59,12 +63,16 @@ refresh is read-only and never claims a project.`,
 						withSuggestion("if this checkout replaces that one, run `droids-mem bind --force`"))
 					exitWith(ExitConflict)
 				case errors.Is(err, sql.ErrNoRows) && cmd.Name() == "review":
-					writeError("not_found", "no such user rule in this project", false)
+					writeError("not_found", "no such user rule in this project", false,
+						withSuggestion("use the full ID from `droids-mem list --kind user_rule`"))
 					exitWith(ExitNotFound)
 				case errors.Is(err, sql.ErrNoRows):
 					writeError("project_unbound", "this checkout has no droids-mem project yet", false,
 						withSuggestion("review a rule here first, or run `droids-mem bind`"))
 					exitWith(ExitError)
+				case errors.Is(err, os.ErrNotExist):
+					writeError("not_found", "no such skill file: "+args[0], false)
+					exitWith(ExitNotFound)
 				default:
 					writeError("skill_rules_failed", err.Error(), false)
 					exitWith(ExitError)
@@ -83,29 +91,12 @@ refresh is read-only and never claims a project.`,
 
 func runSkillRules(a *app, cmd *cobra.Command, args []string) (any, error) {
 	ctx := cmd.Context()
-	name, common, ok := gitWorkspace(ctx, ".")
-	if !ok {
-		return nil, errors.New("skill rules require a Git checkout")
+	if cmd.Name() == "refresh" {
+		return readSkillRules(ctx, args[0])
 	}
-	ref, err := skillFile(args[0])
+	name, common, ref, err := locateSkill(ctx, args[0])
 	if err != nil {
 		return nil, err
-	}
-	if cmd.Name() == "refresh" {
-		if _, err := os.Stat(db.ResolvePath()); errors.Is(err, os.ErrNotExist) {
-			return nil, sql.ErrNoRows // nothing saved yet: same as an unbound project
-		}
-		conn, err := db.OpenReadOnly()
-		if err != nil {
-			return nil, err
-		}
-		defer conn.Close()
-		s := store.New(conn)
-		project, err := s.LookupWorkspace(ctx, name, common)
-		if err != nil {
-			return nil, err
-		}
-		return s.ForProject(project).SkillRules(ctx, ref)
 	}
 	s, err := a.store()
 	if err != nil {
@@ -121,6 +112,47 @@ func runSkillRules(a *app, cmd *cobra.Command, args []string) (any, error) {
 	}
 	err = bound.JudgeSkillRule(ctx, ref, args[1], args[2], args[3])
 	return map[string]string{"verdict": args[3]}, err
+}
+
+// readSkillRules never creates a database or claims a project.
+func readSkillRules(ctx context.Context, file string) (*store.SkillBundle, error) {
+	name, common, ref, err := locateSkill(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(db.ResolvePath()); errors.Is(err, os.ErrNotExist) {
+		return nil, sql.ErrNoRows // nothing saved yet: same as an unbound project
+	}
+	conn, err := db.OpenReadOnly()
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	s := store.New(conn)
+	project, err := s.LookupWorkspace(ctx, name, common)
+	if err != nil {
+		return nil, err
+	}
+	return s.ForProject(project).SkillRules(ctx, ref)
+}
+
+// locateSkill returns the checkout's identity and the skill's stored reference.
+func locateSkill(ctx context.Context, file string) (name, common string, ref store.SkillRef, err error) {
+	name, common, ok := gitWorkspace(ctx, ".")
+	if !ok {
+		return "", "", ref, errors.New("skill rules require a Git checkout")
+	}
+	if ref, err = skillFile(file); err != nil {
+		return "", "", ref, err
+	}
+	// Store the path from the checkout root: two packages can each have a skill
+	// at the same path below them.
+	prefix, err := exec.CommandContext(ctx, "git", "rev-parse", "--show-prefix").Output()
+	if err != nil {
+		return "", "", ref, fmt.Errorf("locate skill in checkout: %w", err)
+	}
+	ref.Path = strings.TrimSuffix(string(prefix), "\n") + ref.Path
+	return name, common, ref, nil
 }
 
 func skillFile(path string) (store.SkillRef, error) {
@@ -140,18 +172,8 @@ func skillFile(path string) (store.SkillRef, error) {
 	if !info.Mode().IsRegular() {
 		return store.SkillRef{}, errors.New("skill definition is not a regular file")
 	}
-	// Include the real source path and modification stamp: a different checkout
-	// or a normal edit/revert must not silently inherit the previous approval,
-	// while reaching the same checkout through a symlink must.
-	source, err := filepath.Abs(path)
-	if err == nil {
-		source, err = filepath.EvalSymlinks(source)
-	}
-	if err != nil {
-		return store.SkillRef{}, err
-	}
+	// Content only: Git rewrites modification times on every branch switch.
 	h := sha256.New()
-	fmt.Fprintf(h, "%q %d\n", source, info.ModTime().UnixNano())
 	if _, err = io.Copy(h, f); err != nil {
 		return store.SkillRef{}, err
 	}

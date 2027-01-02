@@ -32,6 +32,8 @@ type SkillReview struct {
 type SkillBundle struct {
 	Rules      []SkillRule `json:"rules"`
 	Incomplete bool        `json:"incomplete"`
+	// NeedsReview lists rules whose decision is unfinished or no longer counts.
+	NeedsReview []string `json:"needs_review"`
 }
 
 var ErrSkillReview = errors.New("missing, stale or already decided skill review")
@@ -98,36 +100,42 @@ func (s *Store) JudgeSkillRule(ctx context.Context, ref SkillRef, id, ticket, ve
 }
 
 // SkillRules selects exact live approvals before limiting, in a single snapshot.
+// Assigned rules without a current decision are reported, never delivered.
 // Unlike Get, automatic delivery is not evidence of an intentional expansion.
 func (s *Store) SkillRules(ctx context.Context, ref SkillRef) (*SkillBundle, error) {
 	if err := s.checkSkill(ref); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.id,m.learned FROM skill_rules r
+		SELECT m.id,m.learned,r.verdict='applicable' AND r.revision=? FROM skill_rules r
 		JOIN memories m ON m.id=r.rule_id AND m.task_type=r.task_type AND m.kind='user_rule'
-		WHERE r.task_type=? AND r.skill=? AND r.revision=? AND r.verdict='applicable'
-		ORDER BY r.rule_id LIMIT ?`, s.Project(), ref.Path, ref.Revision, maxAlwaysTierUserRules+1)
+		WHERE r.task_type=? AND r.skill=? AND r.verdict NOT IN ('not_applicable','unsure')
+		ORDER BY r.rule_id`, ref.Revision, s.Project(), ref.Path)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := &SkillBundle{Rules: []SkillRule{}}
+	out := &SkillBundle{Rules: []SkillRule{}, NeedsReview: []string{}}
 	for rows.Next() {
-		if len(out.Rules) == maxAlwaysTierUserRules {
-			out.Incomplete = true
-			break
-		}
 		var rule SkillRule
-		if err := rows.Scan(&rule.ID, &rule.Learned); err != nil {
+		var live bool
+		if err := rows.Scan(&rule.ID, &rule.Learned, &live); err != nil {
 			return nil, err
 		}
-		out.Rules = append(out.Rules, rule)
+		switch {
+		case !live:
+			out.NeedsReview = append(out.NeedsReview, rule.ID)
+		case len(out.Rules) == maxAlwaysTierUserRules:
+			out.Incomplete = true
+		default:
+			out.Rules = append(out.Rules, rule)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// Escaping can grow a rule sixfold, still within budget for any single one.
+	// Escaping can grow a rule sixfold. Any single one still fits, with room for
+	// about 90 IDs to review.
 	for len(out.Rules) > 1 {
 		if b, err := json.Marshal(out); err != nil || len(b) < MaxContextResponseBytes {
 			return out, err
