@@ -100,6 +100,14 @@ def check(root):
     reject(root, "formal/lean/SkillRules.lean", 'v == "applicable"', 'v == "unsure"', "SkillRules.lean")
     reject(root, "internal/store/skill_rules.go", "r.verdict='applicable'", "r.verdict='unsure'",
            "rule_conflict", "TestSkillRules_Lean")
+    recaps = "formal/lean/Retention.lean"
+    reject(root, recaps, "r.pinned ||", "false ||", "Retention.lean")
+    reject(root, recaps, "length < limit\n\ntheorem", "length + 1 < limit\n\ntheorem", "Retention.lean")
+    save = "internal/store/save.go"
+    reject(root, save, "AND scope = 'personal' AND pinned = 0", "AND scope = 'personal'",
+           "recaps kept: Go = ", "TestRetention_LeanRecaps")
+    reject(root, save, "ORDER BY older, created_at DESC", "ORDER BY created_at DESC",
+           "recaps kept: Go = ", "TestRetention_LeanRecaps")
     rules = "formal/lean/ContextRules.lean"
     reject(root, rules, "total - main - titles⟩", "0⟩", "ContextRules.lean")
     budget = "internal/store/context_budget.go"

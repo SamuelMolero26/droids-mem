@@ -77,7 +77,8 @@ related lessons → insert → supersede → retention → commit.
   (`compatible`/`conflicts`/`supersedes`/`unsure`; `supersedes` deletes the
   other lesson and needs `confirmed=true`). Unjudged pairs show up as
   `pending_reviews` in `mem_context`. Editing either lesson marks its pair stale.
-- Session-summary retention runs inside the same transaction.
+- Recap eviction (`evictRecapsConn`) runs inside the same transaction. It is the
+  only automatic deletion, and it never depends on what an agent read.
 
 ### Data-model invariants
 

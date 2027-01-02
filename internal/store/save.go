@@ -364,17 +364,10 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 		surfaced = append(surfaced, Related{ID: r.ID, Title: r.Title, Snippet: snippet(r.Learned, browseSnippetChars)})
 	}
 
-	// prune inside the txn so the rolling-window cap is atomic with insert.
-	// session_summary retention splits by origin (ADR-0016): manual summaries
-	// keep newest-5 per task_type; auto summaries keep a global newest-M budget
-	// evicted value-aware by the Expand signal.
+	// Inside the transaction, so a failed save deletes nothing.
 	if req.Kind == "session_summary" {
-		if req.Origin == "auto" {
-			if err := pruneAutoSummariesConn(ctx, conn); err != nil {
-				return nil, fmt.Errorf("prune auto summaries: %w", err)
-			}
-		} else if err := pruneSessionSummariesConn(ctx, conn, req.TaskType); err != nil {
-			return nil, fmt.Errorf("prune session summaries: %w", err)
+		if err := evictRecapsConn(ctx, conn, req.TaskType); err != nil {
+			return nil, err
 		}
 	}
 
@@ -480,78 +473,39 @@ func endTxn(ctx context.Context, conn *sql.Conn, dryRun bool) error {
 	return err
 }
 
-const maxSessionSummaries = 5
+// maxRecaps is how many unpinned session recaps one project keeps.
+const maxRecaps = 30
 
-// maxAutoSummaries (M) is the global budget for origin='auto' session summaries;
-// autoSummaryGrace (K) is the cold-start window protected from value-eviction.
-// K < M is required (ADR-0016 pt 6). Hardcoded constants for v1, consistent with
-// the hardcoded context-tier sizes.
-const (
-	maxAutoSummaries = 30
-	autoSummaryGrace = 5
-)
-
-// pruneSessionSummariesConn enforces the per-task_type newest-5 cap for MANUAL
-// session summaries. Scoped to origin='manual' so it never evicts an auto
-// summary that happens to share a task_type bucket, and to scope='personal' so
-// bulk-imported pool content is never counted against, or evicted by, the
-// user's own retention window: importLine stamps rows scope='shared' but
-// leaves origin='manual' and re-stamps created_at to now, so an unfenced
-// import lands a whole tie group of foreign rows newer than every local
-// summary and would beat the user's own history out of its own cap.
+// evictRecapsConn is the only automatic deletion in the store. It applies to one
+// project's own session recaps, hand-saved and automatic alike, and uses only
+// recorded facts:
 //
-// `id DESC` is the same-second tiebreak. created_at is 1-second resolution and
-// session-end rollups save several summaries inside one second, so without it
-// SQLite walks the tie group in index order — oldest-first — and LIMIT keeps
-// the OLDEST five, deleting newer rows (issue #58).
-func pruneSessionSummariesConn(ctx context.Context, conn *sql.Conn, taskType string) error {
-	_, err := conn.ExecContext(ctx, `
-		DELETE FROM memories
-		WHERE task_type = ? AND kind = 'session_summary' AND origin = 'manual' AND scope = 'personal'
-		AND id NOT IN (
-			SELECT id FROM memories
-			WHERE task_type = ? AND kind = 'session_summary' AND origin = 'manual' AND scope = 'personal'
-			ORDER BY created_at DESC, id DESC
-			LIMIT ?
-		)
-	`, taskType, taskType, maxSessionSummaries)
-	return err
-}
-
-// pruneAutoSummariesConn enforces the global newest-M budget for origin='auto'
-// session summaries, evicting value-aware via the Expand signal (ADR-0016 pt 6).
-// The keep set is the M most-keepable autos ranked, highest first, by:
-//  1. inside the newest-K by created_at (cold-start grace — always kept),
-//  2. ever-expanded over never-expanded (proven value),
-//  3. warmer last_expanded_at (LRU; SQLite sorts NULL last under DESC),
-//  4. newer created_at.
+//  1. Lessons, rules and shared recaps are never deleted here. Imports stamp
+//     shared rows with the current time, so they must not use up slots either.
+//  2. A pinned recap stays and uses no slot.
+//  3. Nothing goes until the project has more than maxRecaps.
+//  4. Then older recaps of a session that has a newer one go first, so a long
+//     session cannot push out the only recap of another. After that, the oldest.
 //
-// Everything outside that set is deleted — which reproduces the eviction
-// precedence: never-expanded-outside-K-oldest dies first, then
-// expanded-outside-K-coldest, then (only if all rows sit inside K) oldest
-// overall. M is the hard cap; K is a shield, not a veto.
-func pruneAutoSummariesConn(ctx context.Context, conn *sql.Conn) error {
+// Reads play no part. Agents often use a recap from its search preview, so
+// counting mem_get calls deleted recaps that had just been useful. Recording
+// times have one-second resolution; the id breaks ties in save order.
+func evictRecapsConn(ctx context.Context, conn *sql.Conn, project string) error {
 	_, err := conn.ExecContext(ctx, `
-		DELETE FROM memories
-		WHERE kind = 'session_summary' AND origin = 'auto'
-		AND id NOT IN (
-			SELECT id FROM memories
-			WHERE kind = 'session_summary' AND origin = 'auto'
-			ORDER BY
-				(CASE WHEN id IN (
-					SELECT id FROM memories
-					WHERE kind = 'session_summary' AND origin = 'auto'
-					ORDER BY created_at DESC, id DESC
-					LIMIT ?
-				) THEN 1 ELSE 0 END) DESC,
-				(CASE WHEN expand_count > 0 THEN 1 ELSE 0 END) DESC,
-				last_expanded_at DESC,
-				created_at DESC,
-				id DESC
-			LIMIT ?
-		)
-	`, autoSummaryGrace, maxAutoSummaries)
-	return err
+		DELETE FROM memories WHERE id IN (
+			SELECT id FROM (
+				SELECT id, created_at,
+				       row_number() OVER (PARTITION BY session_id ORDER BY created_at DESC, id DESC) > 1 AS older
+				FROM memories
+				WHERE task_type = ? AND kind = 'session_summary' AND scope = 'personal' AND pinned = 0
+			)
+			ORDER BY older, created_at DESC, id DESC
+			LIMIT -1 OFFSET ?
+		)`, project, maxRecaps)
+	if err != nil {
+		return fmt.Errorf("evict session recaps: %w", err)
+	}
+	return nil
 }
 
 func forceUpdateConn(ctx context.Context, conn *sql.Conn, existingID, sessionID string, req SaveRequest, fp string, now int64, scrubCountsJSON sql.NullString) (*SaveResponse, error) {

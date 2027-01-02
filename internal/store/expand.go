@@ -10,6 +10,9 @@ import (
 // increments expand_count and stamps last_expanded_at with the current unix
 // time in SECONDS (matching created_at/updated_at — never milliseconds).
 //
+// Nothing is kept or deleted because of it: a lesson used from its preview is
+// never counted.
+//
 // Best-effort telemetry: every failure is swallowed (logged, never returned) so
 // a counter that cannot write does not fail the Get it measures. The write can
 // fail benignly under write-lock contention, request-context cancellation, or a

@@ -116,6 +116,10 @@ droids-mem pin             # list the pinned memories
 droids-mem unpin mem_...
 ```
 
+Each project keeps its newest 30 session recaps. Past that, older recaps of a
+session that has a newer one go first, then the oldest. Pinned recaps, lessons
+and rules are never deleted automatically.
+
 ### Rules for a specific skill (optional)
 
 `mem_context` shows the newest user rules, which may not include the one a skill
