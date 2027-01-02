@@ -18,11 +18,11 @@ func TestRenderContext(t *testing.T) {
 		},
 		Browse: []store.ContextMemory{
 			{ID: "c", Kind: "user_rule", Title: "Old rule", AuthoredAt: day(90)},
-			{ID: "d", Kind: "error_resolution", Title: "Timeout", Snippet: "raised it", AuthoredAt: day(1)},
-			{ID: "e", Kind: "task_pattern", Title: "Deploy", Snippet: "x", AuthoredAt: day(2)},
+			{ID: "d", Kind: "error_resolution", Title: "Timeout", AuthoredAt: day(1)},
+			{ID: "e", Kind: "task_pattern", Title: "Deploy", AuthoredAt: day(2)},
 			{ID: "f", Kind: "error_resolution", Title: "Lock", AuthoredAt: day(5)},
 		},
-		PendingReviews: []store.PendingReview{{ID: "a", Title: "Tabs", OtherID: "b", OtherTitle: "Spaces"}},
+		PendingReviews: []store.PendingReview{{ID: "a", Title: "Tabs", OtherID: "b", OtherTitle: "Spaces"}, {ID: "a", Title: "Tabs", OtherID: "c", OtherTitle: "Old rule"}},
 		StubbedCount:   4,
 		OmittedCount:   3,
 		OmittedByKind:  map[string]int{"user_rule": 2, "task_pattern": 1},
@@ -35,13 +35,14 @@ user_rule[2]{id,title,learned,age_days,conflicts_with}:
   b,Spaces,use spaces,4,
 user_rule[1]{id,title,age_days}:
   c,Old rule,90
-error_resolution[2]{id,title,snippet,age_days}:
-  d,Timeout,raised it,1
-  f,Lock,,5
-task_pattern[1]{id,title,snippet,age_days}:
-  e,Deploy,x,2
-pending_reviews[1]{id,title,other_id,other_title}:
+error_resolution[2]{id,title,age_days}:
+  d,Timeout,1
+  f,Lock,5
+task_pattern[1]{id,title,age_days}:
+  e,Deploy,2
+pending_reviews[2]{id,title,other_id,other_title}:
   a,Tabs,b,Spaces
+  a,,c,Old rule
 omitted: 1 task_pattern, 2 user_rule
 help: mem_get opens an id in full; mem_search finds omitted lessons`
 	if got != want {

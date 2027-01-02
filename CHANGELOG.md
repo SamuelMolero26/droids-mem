@@ -8,6 +8,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
+- **`mem_context` sends less.** The default mode lists lessons by title, without a
+  120-character cut of the story behind them: it never held the lesson, and it was
+  about 30% of the response. Deep mode returns each lesson in full, also without
+  the story. `mem_get` still opens everything. Refresh no longer repeats the
+  pending reviews. The `what` and `snippet` fields are gone from
+  `droids-mem context` output.
 - **Each project keeps its newest 30 session recaps.** Hand-saved recaps were cut
   to 5 per project, and automatic ones to 30 across all projects, so a busy
   project deleted the recaps of a quiet one. When a project passes 30, older
@@ -153,6 +159,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `tuning.jsonl` in the state dir is left untouched.
 
 ### Fixed
+- **Large user rules keep their text in `mem_context`.** The size limit counted
+  every `<`, `>` and `&` as six bytes, so rules full of them lost their text in a
+  response far below the limit. Rules are now filled in before the session recap,
+  and a text that does not fit no longer hides later ones that do.
+- **`mem_get` and the CLI send `<`, `>` and `&` as they are**, not as `\u003c`
+  escapes that cost six times as much.
 - **A blank filter no longer means "everything".** `prune --kind <kind>
   --task-type "$UNSET" --apply` deleted that kind from every project. `prune`,
   `list` and `search` now refuse a blank `--task-type`, `--kind` or `--id` with

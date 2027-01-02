@@ -53,7 +53,7 @@ var schemaDefinitions = map[string]any{
 		"flags": []map[string]any{
 			{"name": "task-type", "type": "string", "required": true, "description": "Task type to load context for"},
 			{"name": "query", "type": "string", "required": false, "description": "FTS query for browse-tier ranking; absent or punctuation-only ranks the tier by recency instead; invalid with --mode refresh"},
-			{"name": "mode", "type": "enum", "required": false, "values": []string{"orient", "deep", "refresh"}, "default": "orient", "description": "Retrieval depth: orient = prioritized full bodies + browse snippets/stubs; deep = prioritize more full bodies within the same byte budget; refresh = always tier only"},
+			{"name": "mode", "type": "enum", "required": false, "values": []string{"orient", "deep", "refresh"}, "default": "orient", "description": "Retrieval depth: orient = newest rules in full + titles of older rules and lessons; deep = more rules and lessons in full, within the same byte budget; refresh = newest rules and last session"},
 		},
 		"encoded_response_max_bytes": store.MaxContextResponseBytes,
 		"response": map[string]any{
@@ -61,7 +61,7 @@ var schemaDefinitions = map[string]any{
 			"last_session":     "ContextMemory? (always tier; full body or recoverable stub)",
 			"user_rules":       "[]ContextMemory (always tier; full bodies prioritized, then stubs)",
 			"user_rules_total": "int (count of all user_rule rows for task_type)",
-			"browse":           "[]ContextMemory (orient: rule stubs + ranked snippets; deep: ranked full bodies or stubs; refresh: empty)",
+			"browse":           "[]ContextMemory (orient: titles of older rules and ranked lessons; deep: ranked full lessons or stubs; refresh: empty)",
 			"stubbed_count":    "int? (returned memories without complete bodies)",
 			"omitted_count":    "int? (mode-eligible memories excluded by the encoded byte budget)",
 			"omitted_by_kind":  "object? (omitted counts keyed by memory kind)",

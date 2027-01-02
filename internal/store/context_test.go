@@ -132,7 +132,7 @@ func TestContext_UserRulesAlwaysIncluded(t *testing.T) {
 	}
 }
 
-func TestContext_BrowseTierIsSnippetOnly(t *testing.T) {
+func TestContext_BrowseTierIsTitleOnly(t *testing.T) {
 	s := newTestStore(t)
 	seedContextFixture(t, s)
 
@@ -148,18 +148,10 @@ func TestContext_BrowseTierIsSnippetOnly(t *testing.T) {
 			t.Errorf("browse memory tier = %q, want browse", m.Tier)
 		}
 		if m.Learned != "" {
-			t.Errorf("browse memory must NOT include Learned body (only Snippet), got %q", m.Learned)
+			t.Errorf("browse memory must be title-only, got %q", m.Learned)
 		}
 		if m.Kind == "session_summary" {
 			t.Errorf("browse tier must not contain session_summary")
-		}
-		if m.Kind == "user_rule" {
-			// rule stubs (ADR-0011) are title-only — no snippet
-			if m.Snippet != "" {
-				t.Errorf("rule stub must not have snippet, got %q", m.Snippet)
-			}
-		} else if m.Snippet == "" {
-			t.Error("browse memory must have snippet")
 		}
 	}
 }
@@ -213,8 +205,8 @@ func TestContext_UserRuleOverflowStubs(t *testing.T) {
 		if st.Title == "" || st.ID == "" {
 			t.Error("stub must carry id + title")
 		}
-		if st.Learned != "" || st.Snippet != "" {
-			t.Errorf("stub must be title-only, got learned=%q snippet=%q", st.Learned, st.Snippet)
+		if st.Learned != "" {
+			t.Errorf("stub must be title-only, got learned=%q", st.Learned)
 		}
 	}
 	// no rule may appear in both tiers
@@ -648,7 +640,7 @@ func TestContext_DeepExpandsAllRulesFull(t *testing.T) {
 	}
 }
 
-func TestContext_DeepBrowseHasFullBodies(t *testing.T) {
+func TestContext_DeepBrowseHasFullLessons(t *testing.T) {
 	s := newTestStore(t)
 	seedErrors(t, s, 3)
 
@@ -663,11 +655,8 @@ func TestContext_DeepBrowseHasFullBodies(t *testing.T) {
 		if m.Tier != "browse" {
 			t.Errorf("deep browse tier = %q, want browse", m.Tier)
 		}
-		if m.What == "" || m.Learned == "" {
-			t.Errorf("deep browse item must carry full what+learned, got what=%q learned=%q", m.What, m.Learned)
-		}
-		if m.Snippet != "" {
-			t.Errorf("deep browse item must not carry snippet, got %q", m.Snippet)
+		if m.Learned == "" {
+			t.Errorf("deep browse item %s must carry its full lesson", m.ID)
 		}
 	}
 }
@@ -764,7 +753,7 @@ func seedBudgetRules(t *testing.T, s *store.Store, taskType string, count, learn
 		id := fmt.Sprintf("mem_%026d", i)
 		title := fmt.Sprintf("Budget rule %05d", i)
 		what := fmt.Sprintf("Context for budget rule %05d", i)
-		learned := fmt.Sprintf("%05d%s", i, strings.Repeat("<", learnedSize))
+		learned := fmt.Sprintf("%05d%s", i, strings.Repeat(`"`, learnedSize))
 		fingerprint := fmt.Sprintf("%064x", i+1)
 		if _, err := stmt.Exec(
 			id,
@@ -791,7 +780,7 @@ func seedBudgetRules(t *testing.T, s *store.Store, taskType string, count, learn
 
 func TestContext_EncodedPayloadStaysBoundedAcrossModes(t *testing.T) {
 	s := newTestStore(t)
-	seedBudgetRules(t, s, "escaped_budget", 36, 3500)
+	seedBudgetRules(t, s, "escaped_budget", 36, 4000)
 
 	for _, mode := range []store.ContextMode{store.ModeOrient, store.ModeDeep, store.ModeRefresh} {
 		t.Run(string(mode), func(t *testing.T) {

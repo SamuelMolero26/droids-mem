@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 const contextBudgetReason = "encoded_response_budget"
@@ -17,19 +19,10 @@ const (
 	contextBrowse
 )
 
-type contextBodyMode uint8
-
-const (
-	contextBodyNone contextBodyMode = iota
-	contextBodyLearned
-	contextBodySnippet
-	contextBodyFull
-)
-
 type contextCandidate struct {
 	memory      ContextMemory
 	destination contextDestination
-	bodyMode    contextBodyMode
+	full        bool // with its lesson, not only its title
 }
 
 func buildContextResponseConn(
@@ -60,9 +53,12 @@ func buildContextResponseConn(
 		return nil, err
 	}
 	resp.UserRulesTotal = rulesTotal
-	// Set before selection so the budget accounts for it.
-	if resp.PendingReviews, err = pendingReviewsConn(ctx, conn, taskType); err != nil {
-		return nil, err
+	// Set before selection so the budget accounts for it. Refresh only re-reads
+	// the rules: the reviews were shown when the task started.
+	if mode != ModeRefresh {
+		if resp.PendingReviews, err = pendingReviewsConn(ctx, conn, taskType); err != nil {
+			return nil, err
+		}
 	}
 
 	selected := candidates
@@ -96,33 +92,18 @@ func buildContextResponseConn(
 			memory = &resp.Browse[browse]
 			browse++
 		}
-		if candidate.bodyMode == contextBodyNone {
+		if !candidate.full {
 			continue
 		}
 
-		what, learned, err := fetchContextBodyConn(ctx, conn, candidate.memory.ID)
-		if err != nil {
+		if memory.Learned, err = fetchLearnedConn(ctx, conn, candidate.memory.ID); err != nil {
 			return nil, err
 		}
-		old := *memory
-		oldStubbed := resp.StubbedCount
-		switch candidate.bodyMode {
-		case contextBodyLearned:
-			memory.Learned = learned
-			resp.StubbedCount--
-		case contextBodySnippet:
-			memory.Snippet = snippet(what, browseSnippetChars)
-		case contextBodyFull:
-			memory.What = what
-			memory.Learned = learned
-			resp.StubbedCount--
-		}
-
+		resp.StubbedCount--
 		if !contextFits(resp, MaxContextPayloadBytes) {
-			*memory = old
-			resp.StubbedCount = oldStubbed
+			memory.Learned = ""
+			resp.StubbedCount++
 			budgetConstrained = true
-			break
 		}
 	}
 
@@ -149,15 +130,6 @@ func fetchContextCandidatesConn(
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	if len(last) > 0 {
-		candidates = append(candidates, contextCandidate{
-			memory:      last[0],
-			destination: contextLastSession,
-			bodyMode:    contextBodyLearned,
-		})
-		expected["session_summary"] = 1
-	}
-
 	rulesTotal, err := countUserRulesConn(ctx, conn, taskType)
 	if err != nil {
 		return nil, nil, 0, err
@@ -172,18 +144,27 @@ func fetchContextCandidatesConn(
 		return nil, nil, 0, err
 	}
 	for i, rule := range rules {
-		destination := contextUserRules
-		bodyMode := contextBodyLearned
+		destination, full := contextUserRules, true
 		if mode == ModeOrient && i >= maxAlwaysTierUserRules {
-			destination = contextBrowse
-			bodyMode = contextBodyNone
+			destination, full = contextBrowse, false
 			rule.Tier = "browse"
 		}
 		candidates = append(candidates, contextCandidate{
 			memory:      rule,
 			destination: destination,
-			bodyMode:    bodyMode,
+			full:        full,
 		})
+	}
+
+	// Texts are filled in this order, so a large recap cannot cost one of the
+	// newest or pinned rules its text.
+	if len(last) > 0 {
+		candidates = slices.Insert(candidates, min(len(candidates), maxAlwaysTierUserRules), contextCandidate{
+			memory:      last[0],
+			destination: contextLastSession,
+			full:        true,
+		})
+		expected["session_summary"] = 1
 	}
 
 	if mode == ModeRefresh {
@@ -191,10 +172,8 @@ func fetchContextCandidatesConn(
 	}
 
 	errorLimit, taskLimit := browseErrorLimit, browseTaskLimit
-	bodyMode := contextBodySnippet
 	if mode == ModeDeep {
 		errorLimit, taskLimit = deepErrorLimit, deepTaskLimit
-		bodyMode = contextBodyFull
 	}
 	errorsMetadata, err := fetchContextMetadataConn(ctx, conn, ftsQuery, taskType, "error_resolution", errorLimit, "browse")
 	if err != nil {
@@ -210,7 +189,7 @@ func fetchContextCandidatesConn(
 		candidates = append(candidates, contextCandidate{
 			memory:      memory,
 			destination: contextBrowse,
-			bodyMode:    bodyMode,
+			full:        mode == ModeDeep,
 		})
 	}
 	return candidates, expected, rulesTotal, nil
@@ -252,11 +231,23 @@ func setContextOmissions(resp *ContextResponse, expected, selected map[string]in
 	}
 }
 
-// contextFits ignores the marshal error: ContextResponse holds only strings,
-// ints and maps of them, which json.Marshal always encodes.
+// contextFits ignores the encoding error: ContextResponse holds only strings,
+// ints and maps of them, which always encode.
 func contextFits(resp *ContextResponse, maxBytes int) bool {
-	encoded, _ := json.Marshal(resp)
+	encoded, _ := EncodeJSON(resp)
 	return len(encoded) <= maxBytes
+}
+
+// EncodeJSON is json.Marshal without HTML escaping, which spends six bytes on
+// every <, > and &. Nothing here is embedded in HTML, and agents pay per byte.
+func EncodeJSON(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 func countUserRulesConn(ctx context.Context, conn *sql.Conn, taskType string) (int, error) {
@@ -339,14 +330,10 @@ func fetchContextMetadataConn(
 	return out, nil
 }
 
-func fetchContextBodyConn(ctx context.Context, conn *sql.Conn, id string) (what, learned string, err error) {
-	err = conn.QueryRowContext(ctx, `
-		SELECT what, learned
-		FROM memories
-		WHERE id = ?
-	`, id).Scan(&what, &learned)
-	if err != nil {
-		return "", "", fmt.Errorf("fetch context body %s: %w", id, err)
+func fetchLearnedConn(ctx context.Context, conn *sql.Conn, id string) (string, error) {
+	var learned string
+	if err := conn.QueryRowContext(ctx, `SELECT learned FROM memories WHERE id = ?`, id).Scan(&learned); err != nil {
+		return "", fmt.Errorf("fetch lesson %s: %w", id, err)
 	}
-	return what, learned, nil
+	return learned, nil
 }

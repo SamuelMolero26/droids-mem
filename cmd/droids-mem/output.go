@@ -25,7 +25,7 @@ func writeJSON(v any) {
 }
 
 func writeBoundedJSON(v any, maxBytes int) {
-	b, err := json.Marshal(v)
+	b, err := store.EncodeJSON(v)
 	if err != nil {
 		// Every command's contract is JSON on stdout. Printing nothing and
 		// exiting 0 would read to a consumer as a successful empty result,

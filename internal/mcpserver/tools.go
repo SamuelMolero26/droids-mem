@@ -361,7 +361,7 @@ func corpusHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, c
 // ---------- helpers ----------
 
 func toolJSON(v any) (*mcp.CallToolResult, error) {
-	b, err := json.Marshal(v)
+	b, err := store.EncodeJSON(v)
 	if err != nil {
 		return nil, fmt.Errorf("marshal response: %w", err)
 	}
@@ -402,7 +402,7 @@ func toolErr(err error) *mcp.CallToolResult {
 			MatchedPatterns: ve.MatchedPatterns,
 			Scrub:           ve.Scrub,
 		}
-		b, merr := json.Marshal(payload)
+		b, merr := store.EncodeJSON(payload)
 		if merr != nil {
 			// Scrub carries float rates; an unencodable one must not cost the
 			// agent the reason its save was rejected.

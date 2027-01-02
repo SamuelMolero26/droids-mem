@@ -84,7 +84,7 @@ func checkPinConn(ctx context.Context, conn *sql.Conn, p *Pin) error {
 		if err := rows.Scan(&id, &title); err != nil {
 			return fmt.Errorf("scan pin: %w", err)
 		}
-		others = append(others, fmt.Sprintf("%s (%s)", ShortID(id), snippet(title, browseSnippetChars)))
+		others = append(others, fmt.Sprintf("%s (%s)", ShortID(id), snippet(title, previewChars)))
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("read pins: %w", err)

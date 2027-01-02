@@ -11,12 +11,11 @@ import (
 // stubs until the encoded response budget is full. Explicit omission metadata
 // keeps overflow discoverable through search instead of hiding it silently.
 const (
-	browseErrorLimit   = 10
-	browseTaskLimit    = 10
-	browseSnippetChars = 120
-	// deep mode returns full bodies, ~100× a snippet, so its browse tier is
-	// deliberately tighter than orient's to keep the bundle within the context
-	// budget it exists to spend wisely (ADR-0012).
+	browseErrorLimit = 10
+	browseTaskLimit  = 10
+	// deep returns each lesson in full, so it lists fewer than orient, which
+	// lists titles. Neither sends the story behind a lesson, its largest part:
+	// an agent picks by title and opens the rest with mem_get.
 	deepErrorLimit = 5
 	deepTaskLimit  = 5
 
@@ -35,8 +34,8 @@ const (
 type ContextMode string
 
 const (
-	ModeOrient  ContextMode = "orient"  // default: always tier + browse snippets
-	ModeDeep    ContextMode = "deep"    // prioritize full bodies, then disclose stubs/omissions at the byte ceiling
+	ModeOrient  ContextMode = "orient"  // default: always tier + titles
+	ModeDeep    ContextMode = "deep"    // more rules and lessons in full, without their story
 	ModeRefresh ContextMode = "refresh" // always tier only — cheap mid-run re-anchor
 )
 
@@ -54,8 +53,6 @@ type ContextMemory struct {
 	Title          string `json:"title"`
 	Tier           string `json:"tier,omitempty"` // "always" | "browse"
 	Learned        string `json:"learned,omitempty"`
-	What           string `json:"what,omitempty"`
-	Snippet        string `json:"snippet,omitempty"`
 	CreatedAt      int64  `json:"created_at,omitempty"`
 	AuthoredAt     int64  `json:"authored_at"`
 	ExpandCount    int    `json:"expand_count,omitempty"`
