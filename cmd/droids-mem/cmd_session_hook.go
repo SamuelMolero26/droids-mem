@@ -52,7 +52,6 @@ type hookSpecificOutput struct {
 // sessions, forcing a summary turn where nothing changed.
 var meaningfulTools = map[string]bool{
 	"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true,
-	"apply_patch": true, // Codex
 }
 
 // fileTools are the PostToolUse tools whose tool_input names a file the session
@@ -99,6 +98,10 @@ func newSessionHookCmd(a *app) *cobra.Command {
 
 			switch normalizeEvent(event) {
 			case "posttooluse":
+				if in.TurnID != "" && in.ToolName == "apply_patch" {
+					_ = state.CountCodexChange(in.SessionID)
+					return nil
+				}
 				if in.SessionID != "" && meaningfulTools[in.ToolName] {
 					_, _ = state.IncrementChange(in.SessionID)
 				}
@@ -108,8 +111,13 @@ func newSessionHookCmd(a *app) *cobra.Command {
 					}
 				}
 			case "stop":
-				if in.SessionID != "" && !in.StopHookActive && sessionNeedsStage(in.SessionID) {
-					requestRecap(in)
+				if in.SessionID == "" || in.StopHookActive {
+					return nil
+				}
+				if in.TurnID != "" {
+					requestCodexCheckpoint(cmd.Context(), a, in)
+				} else if sessionNeedsStage(in.SessionID) {
+					emitStopBlock(stageReason(in.SessionID))
 				}
 			case "sessionend":
 				if in.SessionID != "" {
@@ -228,22 +236,18 @@ func normalizeEvent(e string) string {
 	return e
 }
 
-// codexRecapReason names mem_save because Codex's sandbox blocks commands that
-// write to the store, session stage and session decline included. The MCP server
-// runs outside the sandbox.
-const codexRecapReason = "Before stopping, save one session recap with mem_save (kind=session_summary): " +
-	"what happened and what to remember next time. If nothing is worth recalling, just stop."
-
-// requestRecap asks the model to record its progress before it stops.
-func requestRecap(in hookInput) {
-	if in.TurnID == "" {
-		emitStopBlock(stageReason(in.SessionID))
+func requestCodexCheckpoint(ctx context.Context, a *app, in hookInput) {
+	if !filepath.IsAbs(in.CWD) || !state.CodexCheckpointDue(in.SessionID) {
 		return
 	}
-	// Nothing reports back whether the recap was saved, so start counting again
-	// first. Otherwise every later turn would ask.
-	if state.ResetChanges(in.SessionID) == nil {
-		emitStopBlock(codexRecapReason)
+	s, err := a.store()
+	if err != nil {
+		return
+	}
+	project := workspaceProject(ctx, s, in.CWD)
+	if requested, _ := state.RequestCodexCheckpoint(in.SessionID, in.TurnID, project); requested {
+		emitStopBlock(fmt.Sprintf("Before stopping, call mem_checkpoint with session_id=%q and turn_id=%q. "+
+			"Give a title, what changed, and what to remember (learned), or set decline=true.", in.SessionID, in.TurnID))
 	}
 }
 

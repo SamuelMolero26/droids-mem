@@ -48,14 +48,14 @@ droids-mem install --host codex
 droids-mem install --host opencode
 ```
 
-For Codex this also adds the session hooks: related memories on each prompt, code
-graph guidance, and a request for a recap after 8 file edits. Open Codex and run
-`/hooks` once to trust them; Codex skips them until then. Tools that only read run
-without asking. Saving a memory asks for your approval, so `codex exec`, which
-cannot ask, needs this in `~/.codex/config.toml`:
+For Codex this also adds hooks for prompt recall, code graph guidance, and an
+automatic recap after eight `apply_patch` calls in a bound project. Open Codex
+and trust the hooks with `/hooks`. Read-only tools run without approval. To let
+`codex exec` record automatic recaps, approve the checkpoint tool in Codex's
+`config.toml`:
 
 ```toml
-[mcp_servers.droids-mem.tools.mem_save]
+[mcp_servers.droids-mem.tools.mem_checkpoint]
 approval_mode = "approve"
 ```
 

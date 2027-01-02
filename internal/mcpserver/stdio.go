@@ -8,6 +8,7 @@ import (
 	"sync"
 	"syscall"
 
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/samuelmolero26/droids-mem/internal/store"
@@ -46,6 +47,7 @@ func RunStdio(cfg Config, st *store.Store) error {
 		logger = log.Default()
 	}
 	s := newMCPServer(cfg, st)
+	s.AddTool(checkpointToolDef(), mcp.NewTypedToolHandler(checkpointHandler(st.ForProject(cfg.Project))))
 
 	// Boot auto-Fetch (ADR-0029 §5) runs here too, or the shared pool silently
 	// stops arriving for every stdio host. Deliberately per spawn rather than
