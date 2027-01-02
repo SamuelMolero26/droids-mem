@@ -1,7 +1,7 @@
 package store_test
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,7 +19,7 @@ func review(t *testing.T, s *store.Store, id, verdict string) string {
 		t.Fatalf("review: %+v %v", r, err)
 	}
 	if verdict != "" {
-		if err := s.JudgeSkillRule(t.Context(), skill, id, r.Ticket, verdict); err != nil {
+		if err := s.JudgeSkillRule(t.Context(), skill, id, r.Ticket, verdict, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,21 +45,21 @@ func TestSkillRules(t *testing.T) {
 	old := review(t, s, id, "")
 	first := review(t, s, id, "")
 	for _, stale := range []string{old, ""} {
-		if s.JudgeSkillRule(ctx, skill, id, stale, "applicable") == nil {
+		if s.JudgeSkillRule(ctx, skill, id, stale, "applicable", "") == nil {
 			t.Fatal("stale ticket accepted")
 		}
 	}
-	if err := s.JudgeSkillRule(ctx, skill, id, first, "applicable"); err != nil {
+	if err := s.JudgeSkillRule(ctx, skill, id, first, "applicable", ""); err != nil {
 		t.Fatal(err)
 	}
-	if s.JudgeSkillRule(ctx, skill, id, first, "unsure") == nil {
+	if s.JudgeSkillRule(ctx, skill, id, first, "unsure", "") == nil {
 		t.Fatal("ticket replay")
 	}
 	for i := range 7 {
 		mustSave(t, s, userRule(fmt.Sprintf("Other %d", i), "Unrelated."))
 	}
 	bundle, err := s.SkillRules(ctx, skill)
-	if err != nil || len(bundle.Rules) != 1 || bundle.Rules[0].ID != id || bundle.Rules[0].Learned != req.Learned || bundle.Incomplete {
+	if err != nil || len(bundle.Rules) != 1 || bundle.Rules[0].ID != id || bundle.Rules[0].Text != req.Learned {
 		t.Fatalf("approved older rule: %+v %v", bundle, err)
 	}
 	var count int
@@ -84,7 +84,7 @@ func TestSkillRules(t *testing.T) {
 	}
 	pending := review(t, s, id, "")
 	mustSave(t, s, changed)
-	if s.JudgeSkillRule(ctx, skill, id, pending, "applicable") == nil {
+	if s.JudgeSkillRule(ctx, skill, id, pending, "applicable", "") == nil {
 		t.Fatal("late approval accepted")
 	}
 	review(t, s, id, "applicable")
@@ -93,17 +93,6 @@ func TestSkillRules(t *testing.T) {
 	mustSave(t, s, newRule)
 	if b, err := s.SkillRules(ctx, skill); err != nil || len(b.Rules) != 0 {
 		t.Fatalf("replacement inherited approval: %+v %v", b, err)
-	}
-}
-
-func TestSkillRulesBounded(t *testing.T) {
-	s := newTestStore(t).ForProject("go_style")
-	for i := range 6 {
-		id := mustSave(t, s, userRule(fmt.Sprintf("Rule %d", i), "Read before changing.")).ID
-		review(t, s, id, "applicable")
-	}
-	if b, err := s.SkillRules(t.Context(), skill); err != nil || len(b.Rules) != 5 || !b.Incomplete {
-		t.Fatalf("overflow: %+v %v", b, err)
 	}
 }
 
@@ -136,19 +125,63 @@ func TestSkillRulesNeedReview(t *testing.T) {
 	check("edited rule", skill, 0, "applicable", "")
 }
 
-// Rules are stored by raw size but delivered JSON-escaped, so five valid rules
-// can exceed the transport budget. Deliver what fits instead of nothing.
-func TestSkillRulesFitResponse(t *testing.T) {
+// A skill pays for its rules on every use, so an approval that does not fit is
+// refused while somebody can still shorten it, never dropped later.
+func TestSkillRulesBudget(t *testing.T) {
+	ctx := t.Context()
 	s := newTestStore(t).ForProject("go_style")
-	for i := range 3 {
-		id := mustSave(t, s, userRule(fmt.Sprintf("Rule %d", i), fmt.Sprint(i, strings.Repeat("<", 4000)))).ID
-		review(t, s, id, "applicable")
+	ref := skill
+	begin := func(title, learned string) (id, ticket string) {
+		t.Helper()
+		id = mustSave(t, s, userRule(title, learned)).ID
+		r, err := s.BeginSkillReview(ctx, ref, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, r.Ticket
 	}
-	b, err := s.SkillRules(t.Context(), skill)
-	if err != nil || len(b.Rules) != 1 || !b.Incomplete {
-		t.Fatalf("rules=%d incomplete=%t: %v", len(b.Rules), b.Incomplete, err)
+	prompt := func() string {
+		t.Helper()
+		b, err := s.SkillRules(ctx, ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.PromptText()
 	}
-	if out, err := json.Marshal(b); err != nil || len(out)+1 > store.MaxContextResponseBytes {
-		t.Fatalf("encoded %d bytes: %v", len(out), err)
+	refused := func(name, field string, err error) {
+		t.Helper()
+		if ve, ok := errors.AsType[*store.ValidationError](err); !ok || ve.Field != field || prompt() != "" {
+			t.Errorf("%s: err=%v prompt=%q", name, err, prompt())
+		}
+	}
+	id, ticket := begin("Story", "In March a fixture leaked. "+strings.Repeat("Then more happened. ", 20))
+	refused("long rule", "text", s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", ""))
+	refused("secret", "text", s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", "Mail zed@example.org first."))
+	refused("text without approval", "text", s.JudgeSkillRule(ctx, ref, id, ticket, "unsure", "Isolate fixtures."))
+	// A refusal leaves the ticket usable.
+	if err := s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", " Isolate\n fixtures. "); err != nil {
+		t.Fatal(err)
+	}
+	if got := prompt(); got != "Approved rules:\n- Isolate fixtures.\n" {
+		t.Fatalf("prompt = %q", got)
+	}
+	// Bytes, not characters, and every rule of the skill shares the budget.
+	free := store.MaxSkillRuleBytes - len(prompt()) - len("- \n")
+	id, ticket = begin("Second", "Another long story. "+strings.Repeat("x", 200))
+	wide := "é" + strings.Repeat("x", free-1)
+	if err := s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", wide); err == nil {
+		t.Fatal("accepted one byte too many")
+	}
+	if err := s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", wide[:len(wide)-1]); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(prompt()); got != store.MaxSkillRuleBytes {
+		t.Errorf("prompt is %d bytes", got)
+	}
+	// Another version of the skill has its own approvals, so its own budget.
+	ref.Revision = "v2"
+	id, ticket = begin("Third", "Ask first.")
+	if err := s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", ""); err != nil {
+		t.Fatal(err)
 	}
 }

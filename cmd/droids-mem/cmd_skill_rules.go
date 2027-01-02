@@ -27,16 +27,19 @@ suspends any earlier judgment until you judge again. Editing the rule or the
 skill file requires a new review; restoring the exact skill text restores the
 approval. Worktrees with the same skill text share it. If their texts differ,
 only the last one reviewed holds it.
+A skill's approved rules share 160 bytes, because the agent pays for them on
+every use. Approve a long rule with judge --text and only its instruction; an
+approval that does not fit is refused.
 The project comes from the Git checkout; DROIDS_MEM_PROJECT is not used.
-refresh is read-only and never claims a project.`,
+refresh and inject are read-only and never claim a project.`,
 	}
 	for _, spec := range []struct {
 		use, help, example string
 		count              int
 	}{
 		{"review FILE ID", "Suspend any prior verdict and issue a single-use review ticket", "review .opencode/skills/audit/SKILL.md mem_...", 2},
-		{"judge FILE ID TICKET VERDICT", "Decide the pending review: applicable, not_applicable or unsure", "judge .opencode/skills/audit/SKILL.md mem_... TICKET applicable", 4},
-		{"refresh FILE", "Read up to five approved rules without recording usage", "refresh .opencode/skills/audit/SKILL.md", 1},
+		{"judge FILE ID TICKET VERDICT", "Decide the pending review: applicable, not_applicable or unsure", `judge .opencode/skills/audit/SKILL.md mem_... TICKET applicable --text "Use real fixtures."`, 4},
+		{"refresh FILE", "Read the approved rules without recording usage", "refresh .opencode/skills/audit/SKILL.md", 1},
 	} {
 		cmd := &cobra.Command{
 			Use: spec.use, Short: spec.help, Example: "  droids-mem skill-rules " + spec.example,
@@ -80,13 +83,55 @@ refresh is read-only and never claims a project.`,
 				return nil
 			},
 		}
+		if cmd.Name() == "judge" {
+			cmd.Flags().String("text", "", "what the agent sees instead of the whole rule: only the instruction")
+		}
 		if cmd.Name() == "refresh" {
 			// Replace normal auto-remediation with the read-only boot gate.
 			cmd.Annotations = map[string]string{bootGateBypass: "true"}
 		}
 		root.AddCommand(cmd)
 	}
+	root.AddCommand(newSkillInjectCmd())
 	return root
+}
+
+// newSkillInjectCmd prints rules as text for a host that runs commands written
+// in SKILL.md. It always exits 0: Claude Code drops the whole skill otherwise.
+func newSkillInjectCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "inject DIR",
+		Short: "Print the approved rules as text, for a command inside SKILL.md",
+		Long: `Prints the rules approved for DIR/SKILL.md, or nothing when it has none.
+Diagnostics go to stderr. Runs from any directory and exits 0 even when the
+lookup fails. For Claude Code, add to SKILL.md:
+
+  allowed-tools: Bash(droids-mem skill-rules inject *)     (in the frontmatter)
+  !` + "`" + `droids-mem skill-rules inject "${CLAUDE_SKILL_DIR}" 2>/dev/null || true` + "`" + `     (in the body)
+
+Without the allowed-tools line Claude Code refuses to load the skill.`,
+		Example:     `  droids-mem skill-rules inject .claude/skills/audit`,
+		Args:        cobra.ExactArgs(1),
+		Annotations: map[string]string{bootGateBypass: "true"},
+		Run: func(cmd *cobra.Command, args []string) {
+			var bundle *store.SkillBundle
+			err := os.Chdir(args[0])
+			if err == nil {
+				bundle, err = readSkillRules(cmd.Context(), "SKILL.md")
+			}
+			if errors.Is(err, sql.ErrNoRows) {
+				return // no rules were ever saved here
+			}
+			if err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "droids-mem: skill rules unavailable: %v\n", err)
+				return
+			}
+			fmt.Fprint(cmd.OutOrStdout(), bundle.PromptText())
+			if len(bundle.NeedsReview) > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "droids-mem: rules needing review: %d; run skill-rules refresh for details\n", len(bundle.NeedsReview))
+			}
+		},
+	}
 }
 
 func runSkillRules(a *app, cmd *cobra.Command, args []string) (any, error) {
@@ -110,7 +155,11 @@ func runSkillRules(a *app, cmd *cobra.Command, args []string) (any, error) {
 	if cmd.Name() == "review" {
 		return bound.BeginSkillReview(ctx, ref, args[1])
 	}
-	err = bound.JudgeSkillRule(ctx, ref, args[1], args[2], args[3])
+	text, err := cmd.Flags().GetString("text")
+	if err != nil {
+		return nil, err
+	}
+	err = bound.JudgeSkillRule(ctx, ref, args[1], args[2], args[3], text)
 	return map[string]string{"verdict": args[3]}, err
 }
 

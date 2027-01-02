@@ -3,9 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // SkillRef names one project-relative skill definition and its observed version.
@@ -14,26 +14,44 @@ type SkillRef struct {
 	Revision string `json:"revision"`
 }
 
+// MaxSkillRuleBytes bounds everything one skill adds to a prompt, about 40
+// tokens. The skill pays for it on every use, for the rest of the session.
+const MaxSkillRuleBytes = 160
+
+// SkillRule is an approved instruction, without the story behind it.
 type SkillRule struct {
-	ID      string `json:"id"`
-	Learned string `json:"learned"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 type SkillReview struct {
-	SkillRule
-	Skill  SkillRef `json:"skill"`
-	Title  string   `json:"title"`
-	What   string   `json:"what"`
-	Tags   string   `json:"tags"`
-	Scope  string   `json:"scope"`
-	Ticket string   `json:"ticket"`
+	ID      string   `json:"id"`
+	Learned string   `json:"learned"`
+	Skill   SkillRef `json:"skill"`
+	Title   string   `json:"title"`
+	What    string   `json:"what"`
+	Tags    string   `json:"tags"`
+	Scope   string   `json:"scope"`
+	Ticket  string   `json:"ticket"`
 }
 
 type SkillBundle struct {
-	Rules      []SkillRule `json:"rules"`
-	Incomplete bool        `json:"incomplete"`
+	Rules []SkillRule `json:"rules"`
 	// NeedsReview lists rules whose decision is unfinished or no longer counts.
 	NeedsReview []string `json:"needs_review"`
+}
+
+// PromptText is what a host shows the agent: nothing when there are no rules.
+func (b *SkillBundle) PromptText() string {
+	if len(b.Rules) == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.WriteString("Approved rules:\n")
+	for _, rule := range b.Rules {
+		out.WriteString("- " + rule.Text + "\n")
+	}
+	return out.String()
 }
 
 var ErrSkillReview = errors.New("missing, stale or already decided skill review")
@@ -79,7 +97,10 @@ func (s *Store) BeginSkillReview(ctx context.Context, ref SkillRef, id string) (
 }
 
 // JudgeSkillRule consumes a ticket only if both sides are still current.
-func (s *Store) JudgeSkillRule(ctx context.Context, ref SkillRef, id, ticket, verdict string) error {
+// text is what an applicable rule tells the agent; empty means the whole rule.
+// An approval that would overflow the skill's budget fails and keeps the ticket,
+// so delivery never has to drop a rule.
+func (s *Store) JudgeSkillRule(ctx context.Context, ref SkillRef, id, ticket, verdict, text string) error {
 	if err := s.checkSkill(ref); err != nil {
 		return err
 	}
@@ -88,29 +109,72 @@ func (s *Store) JudgeSkillRule(ctx context.Context, ref SkillRef, id, ticket, ve
 	default:
 		return &ValidationError{Field: "verdict", Message: "expected applicable, not_applicable or unsure"}
 	}
-	var one int
-	err := s.db.QueryRowContext(ctx, `
-		UPDATE skill_rules SET verdict=?, ticket=NULL
-		WHERE task_type=? AND skill=? AND revision=? AND rule_id=? AND ticket=? AND verdict='pending'
-		RETURNING 1`, verdict, s.Project(), ref.Path, ref.Revision, id, ticket).Scan(&one)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ErrSkillReview
+	text = strings.Join(strings.Fields(text), " ")
+	if text != "" && verdict != "applicable" {
+		return &ValidationError{Field: "text", Message: "only an applicable rule has a text", Retryable: true}
 	}
-	return err
+	if err := checkIdentifierForSecrets("text", text); err != nil {
+		return err
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return withTx(ctx, conn, "IMMEDIATE", "judge skill rule", func() error {
+		if text == "" && verdict == "applicable" {
+			err := conn.QueryRowContext(ctx, `SELECT learned FROM memories WHERE id=?`, id).Scan(&text)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("read rule: %w", err)
+			}
+			text = strings.Join(strings.Fields(text), " ")
+		}
+		var one int
+		err := conn.QueryRowContext(ctx, `
+			UPDATE skill_rules SET verdict=?, ticket=NULL, text=?
+			WHERE task_type=? AND skill=? AND revision=? AND rule_id=? AND ticket=? AND verdict='pending'
+			RETURNING 1`, verdict, text, s.Project(), ref.Path, ref.Revision, id, ticket).Scan(&one)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrSkillReview
+		}
+		if err != nil {
+			return err
+		}
+		bundle, err := skillRulesConn(ctx, conn, s.Project(), ref)
+		if err != nil {
+			return err
+		}
+		if size := len(bundle.PromptText()); size > MaxSkillRuleBytes {
+			return &ValidationError{Field: "text", Limit: MaxSkillRuleBytes, Actual: size, Retryable: true,
+				Message: fmt.Sprintf("this skill's approved rules would take %d bytes, %d over the limit",
+					size, size-MaxSkillRuleBytes),
+				Suggestion: `pass --text "..." with only the instruction; the ticket is still valid`}
+		}
+		return nil
+	})
 }
 
-// SkillRules selects exact live approvals before limiting, in a single snapshot.
-// Assigned rules without a current decision are reported, never delivered.
+// SkillRules selects exact live approvals in a single snapshot. Assigned rules
+// without a current decision are reported, never delivered.
 // Unlike Get, automatic delivery is not evidence of an intentional expansion.
 func (s *Store) SkillRules(ctx context.Context, ref SkillRef) (*SkillBundle, error) {
 	if err := s.checkSkill(ref); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.id,m.learned,r.verdict='applicable' AND r.revision=? FROM skill_rules r
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return skillRulesConn(ctx, conn, s.Project(), ref)
+}
+
+func skillRulesConn(ctx context.Context, conn *sql.Conn, project string, ref SkillRef) (*SkillBundle, error) {
+	rows, err := conn.QueryContext(ctx, `
+		SELECT r.rule_id,r.text,r.verdict='applicable' AND r.revision=? FROM skill_rules r
 		JOIN memories m ON m.id=r.rule_id AND m.task_type=r.task_type AND m.kind='user_rule'
 		WHERE r.task_type=? AND r.skill=? AND r.verdict NOT IN ('not_applicable','unsure')
-		ORDER BY r.rule_id`, ref.Revision, s.Project(), ref.Path)
+		ORDER BY r.rule_id`, ref.Revision, project, ref.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -119,28 +183,14 @@ func (s *Store) SkillRules(ctx context.Context, ref SkillRef) (*SkillBundle, err
 	for rows.Next() {
 		var rule SkillRule
 		var live bool
-		if err := rows.Scan(&rule.ID, &rule.Learned, &live); err != nil {
+		if err := rows.Scan(&rule.ID, &rule.Text, &live); err != nil {
 			return nil, err
 		}
-		switch {
-		case !live:
-			out.NeedsReview = append(out.NeedsReview, rule.ID)
-		case len(out.Rules) == maxAlwaysTierUserRules:
-			out.Incomplete = true
-		default:
+		if live {
 			out.Rules = append(out.Rules, rule)
+		} else {
+			out.NeedsReview = append(out.NeedsReview, rule.ID)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	// Escaping can grow a rule sixfold. Any single one still fits, with room for
-	// about 90 IDs to review.
-	for len(out.Rules) > 1 {
-		if b, err := json.Marshal(out); err != nil || len(b) < MaxContextResponseBytes {
-			return out, err
-		}
-		out.Rules, out.Incomplete = out.Rules[:len(out.Rules)-1], true
-	}
-	return out, nil
+	return out, rows.Err()
 }

@@ -11,8 +11,9 @@ var schemaDefinitions = map[string]any{
 		"description": "Project-bound skill applicability. FILE is a relative SKILL.md path; ID is a full user_rule ID.",
 		"subcommands": map[string]string{
 			"review FILE ID":               "Suspend previous verdict and return rule, skill revision and single-use ticket.",
-			"judge FILE ID TICKET VERDICT": "Record applicable, not_applicable or unsure.",
-			"refresh FILE":                 "Read up to five approved rules as {rules:[{id,learned}],incomplete:bool,needs_review:[id]} without recording usage.",
+			"judge FILE ID TICKET VERDICT": "Record applicable, not_applicable or unsure. With applicable, --text is the short instruction the agent sees; all rules of a skill share 160 bytes.",
+			"refresh FILE":                 "Read the approved rules as {rules:[{id,text}],needs_review:[id]} without recording usage.",
+			"inject DIR":                   "Print the approved rules of DIR/SKILL.md as plain text, or nothing. Always exits 0.",
 		},
 		"encoded_response_max_bytes": store.MaxContextResponseBytes,
 	},

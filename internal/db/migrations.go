@@ -438,6 +438,7 @@ CREATE TABLE IF NOT EXISTS skill_rules (
     revision TEXT NOT NULL,
     rule_id TEXT NOT NULL,
     ticket TEXT,
+    text TEXT NOT NULL DEFAULT '',
     verdict TEXT NOT NULL CHECK(verdict IN ('pending','applicable','not_applicable','unsure','stale')),
     PRIMARY KEY(task_type, skill, rule_id)
 );

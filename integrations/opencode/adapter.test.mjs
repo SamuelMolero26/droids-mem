@@ -2,72 +2,114 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { register } from "./adapter.js"
 
-test("only the current explicit registered project attachment supplies rules", async () => {
+// A host with two project skills, one home skill and one built into OpenCode.
+async function host(refresh) {
   const hooks = {}
-  const skill = { id: "check", path: "/fixture/.opencode/skills/check/SKILL.md", content: "Inspect." }
-  const calls = []
-  const ctx = {
-    location: { directory: "/fixture" },
-    skill: { list: async () => ({ data: [skill] }) },
-    session: { hook: async (name, fn) => { hooks[name] = fn } },
-  }
-  await register(ctx, async (directory, path) => {
-    calls.push([directory, path])
-    return { rules: [{ learned: "Read the evidence." }], incomplete: false }
-  })
-  const messages = []
-  async function prompt(...ids) {
-    const event = { sessionID: "fixture", messageID: String(messages.length),
-      prompt: { text: "mention check", skills: ids.map(id => ({ id })) },
-      metadata: { selectedForSpike: ["check"] } }
-    await hooks.prompt(event)
-    messages.push({ id: event.messageID, role: "user", metadata: event.metadata })
-    return context()
-  }
-  async function context() {
-    const system = []
-    await hooks.context({ sessionID: "fixture", messages, system })
-    return JSON.stringify(system)
-  }
-  assert.equal(await prompt(), "[]")
-  assert.equal(await prompt("check", "other"), "[]")
-  assert.equal(await prompt("unknown"), "[]")
-  assert.match(await prompt("check"), /Read the evidence/)
-  assert.deepEqual(calls, [["/fixture", ".opencode/skills/check/SKILL.md"]])
-  assert.doesNotMatch(JSON.stringify(messages), /Read the evidence/)
-  skill.content = "Replaced."
-  assert.equal(await context(), "[]")
-  assert.equal(await prompt(), "[]")
-  skill.path = "/global/skills/check/SKILL.md"
-  assert.equal(await prompt("check"), "[]")
-  assert.equal(calls.length, 1)
-})
-
-test("a queued prompt, overflow and a failed lookup stay within their own turn", async t => {
-  const hooks = {}
-  const logged = t.mock.method(console, "error", () => {})
-  const skill = { id: "check", path: "/fixture/.opencode/skills/check/SKILL.md", content: "Inspect." }
-  let refresh = async () => ({ rules: [{ learned: "First line.\nSecond line." }], incomplete: true })
+  const lookups = []
+  const skills = ["check", "audit"].map(id => ({ id, path: `/fixture/.opencode/skills/${id}/SKILL.md` }))
+  skills.push({ id: "mine", path: "/home/me/skills/mine/SKILL.md" }, { id: "report", path: "skill://report/SKILL.md" })
   await register({
     location: { directory: "/fixture" },
-    skill: { list: async () => ({ data: [skill] }) },
+    skill: { list: async () => ({ data: skills }) },
     session: { hook: async (name, fn) => { hooks[name] = fn } },
-  }, (...args) => refresh(...args))
-  const admit = (messageID, ...ids) => hooks.prompt(
-    { sessionID: "a", messageID, prompt: { text: "", skills: ids.map(id => ({ id })) } })
-  const context = async (sessionID = "a") => {
-    const system = []
-    await hooks.context({ sessionID, system,
-      messages: [{ id: "1", role: "user" }, { role: "assistant" }, { role: "tool" }] })
-    return system
+  }, async (directory, path) => {
+    lookups.push(path)
+    return refresh(path)
+  })
+  const chat = []
+  return {
+    chat, lookups,
+    async prompt(...ids) {
+      const id = `msg_${chat.length}`
+      await hooks.prompt({ sessionID: "s", messageID: id, prompt: { text: "use check", skills: ids.map(id => ({ id })) } })
+      chat.push({ id, role: "user", content: [{ type: "text", text: "use check" }] })
+      return id
+    },
+    modelPicks(id, result = { type: "text", value: "Skill text." }) {
+      const call = `call_${chat.length}`
+      chat.push({ id: `msg_${chat.length}`, role: "assistant", content: [{ type: "tool-call", id: call, name: "skill", input: { id } }] })
+      chat.push({ role: "tool", content: [{ type: "tool-result", id: call, name: "skill", result }] })
+    },
+    // The host builds a fresh copy of the chat for every model request.
+    async request(sessionID = "s") {
+      const event = { sessionID, system: [], messages: structuredClone(chat) }
+      await hooks.context(event)
+      assert.deepEqual(event.system, [], "a changing system prompt makes the provider reprocess the whole chat")
+      return event.messages
+    },
   }
-  await admit("1", "check")
-  await admit("2") // queued while message 1 is still running
-  const [part] = await context()
-  assert.equal(part.type, "text")
-  assert.match(part.text, /- First line\.\n  Second line\.\nMore applicable rules exist/)
-  assert.deepEqual(await context("b"), [])
-  refresh = async () => { throw new Error("offline") }
-  assert.deepEqual(await context(), [])
-  assert.match(logged.mock.calls[0].arguments[0], /offline/)
+}
+
+const bundle = (...texts) => ({ rules: texts.map(text => ({ text })), needs_review: [] })
+const count = (messages, text) => JSON.stringify(messages).split(text).length - 1
+
+test("rules sit beside an attached skill and never change earlier messages", async () => {
+  const h = await host(() => bundle("Read the evidence."))
+  await h.prompt()
+  const before = await h.request()
+  await h.prompt("check")
+  const attached = await h.request()
+  assert.deepEqual(attached.slice(0, 1), before)
+  assert.equal(attached[1].content.at(-1).text, "Approved rules:\n- Read the evidence.")
+  await h.prompt()
+  assert.deepEqual((await h.request()).slice(0, 2), attached)
+  await h.request()
+  assert.deepEqual(h.lookups, [".opencode/skills/check/SKILL.md"], "one lookup per use, not per model request")
+  assert.equal(count(h.chat, "evidence"), 0, "nothing is saved in the transcript")
+})
+
+test("rules follow a skill the model picks itself", async () => {
+  const h = await host(() => bundle("Read the evidence."))
+  await h.prompt()
+  h.modelPicks("check")
+  const messages = await h.request()
+  assert.equal(messages[2].content[0].result.value, "Skill text.\n\nApproved rules:\n- Read the evidence.")
+  await h.request()
+  assert.equal(h.lookups.length, 1)
+  h.modelPicks("audit", { type: "error", value: "denied" })
+  assert.equal(count(await h.request(), "evidence"), 1)
+  assert.equal(h.lookups.length, 1, "a skill that failed to load gets no rules")
+})
+
+test("a rule already in the chat is not repeated", async () => {
+  const h = await host(path => path.includes("audit") ? bundle("Shared rule.", "Audit rule.") : bundle("Shared rule."))
+  await h.prompt("check", "audit")
+  await h.prompt("check")
+  h.modelPicks("audit")
+  const messages = await h.request()
+  assert.equal(messages[0].content.length, 2, "one block for all attachments to this message")
+  assert.equal(messages[0].content[1].text, 'Approved rules:\n- "check": Shared rule.\n- "audit": Audit rule.')
+  assert.equal(count(messages, "Shared rule."), 1)
+  assert.equal(count(messages, "Audit rule."), 1)
+  // Compaction drops old messages: the newest use carries the rules again.
+  h.chat.splice(0, 1)
+  const compacted = await h.request()
+  assert.equal(count(compacted, "Shared rule."), 1)
+  assert.equal(count(compacted, "Audit rule."), 1)
+})
+
+test("only project skills in the same session get rules", async () => {
+  const h = await host(() => bundle("Read the evidence."))
+  await h.prompt()
+  await h.prompt("mine", "report", "unknown")
+  h.modelPicks("mine")
+  assert.equal(count(await h.request(), "evidence"), 0)
+  assert.deepEqual(h.lookups, [])
+  await h.prompt("check")
+  assert.equal(count(await h.request("another"), "evidence"), 0)
+})
+
+test("withdrawn approvals and failures are reported without blocking", async t => {
+  const logged = t.mock.method(console, "error", () => {})
+  let refresh = () => ({ ...bundle("Ask first."), needs_review: ["mem_1", "mem_2"] })
+  const h = await host(path => refresh(path))
+  await h.prompt("check")
+  assert.equal((await h.request())[0].content.at(-1).text, "Approved rules:\n- Ask first.")
+  await h.request()
+  const warnings = logged.mock.calls.map(call => call.arguments[0])
+  assert.equal(warnings.filter(message => /skills\/check\/SKILL\.md.*mem_1, mem_2/.test(message)).length, 1)
+  refresh = () => { throw new Error("offline") }
+  await h.prompt("audit")
+  assert.equal((await h.request())[1].content.length, 1)
+  assert.match(logged.mock.calls.at(-1).arguments[0], /offline/)
 })

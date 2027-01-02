@@ -143,6 +143,98 @@ func TestE2E_SkillRules(t *testing.T) {
 	assertVisible(false)
 }
 
+// Claude Code drops the whole skill when a command in it fails, so inject must
+// exit 0 whatever happens. It also runs from any directory.
+func TestE2E_SkillRulesInject(t *testing.T) {
+	work := t.TempDir()
+	db := filepath.Join(work, "mem.db")
+	t.Setenv("DROIDS_MEM_DB", db)
+	t.Setenv("DROIDS_MEM_HOME", work)
+	t.Setenv("DROIDS_MEM_PROJECT", "")
+	repo := gitInit(t, filepath.Join(work, "rules"))
+	skill := filepath.Join(repo, ".claude", "skills", "check")
+	if err := os.MkdirAll(skill, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("Inspect.")
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), binaryPath, args...)
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	inject := func(dir string) (string, string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), binaryPath, "skill-rules", "inject", dir)
+		cmd.Dir = work
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("inject %s: %v, stdout %q, stderr %q", dir, err, out, &stderr)
+		}
+		return string(out), stderr.String()
+	}
+
+	if out, diagnostic := inject(skill); out != "" || diagnostic != "" {
+		t.Errorf("a project without rules costs tokens: stdout %q, stderr %q", out, diagnostic)
+	}
+	if _, err := os.Stat(db); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("inject created a database")
+	}
+	save := func(title, learned string) string {
+		t.Helper()
+		var saved struct{ ID string }
+		mustParseJSON(t, []byte(run(repo, "save", "--task-type", "rules", "--kind", "user_rule",
+			"--title", title, "--what", "Policy", "--learned", learned)), &saved)
+		return saved.ID
+	}
+	longID := save("Long limit", "In March a fixture leaked. "+strings.Repeat("Then more happened. ", 20))
+	if out, _ := inject(skill); out != "" {
+		t.Errorf("unassigned skill: %q", out)
+	}
+	var review struct{ Ticket string }
+	mustParseJSON(t, []byte(run(skill, "skill-rules", "review", "SKILL.md", longID)), &review)
+	judge := exec.CommandContext(t.Context(), binaryPath, "skill-rules", "judge", "SKILL.md", longID, review.Ticket, "applicable")
+	judge.Dir = skill
+	if out, err := judge.CombinedOutput(); judge.ProcessState.ExitCode() != 2 || !bytes.Contains(out, []byte("--text")) {
+		t.Fatalf("long rule: %v %s", err, out)
+	}
+	run(skill, "skill-rules", "judge", "SKILL.md", longID, review.Ticket, "applicable", "--text", "Keep count < 5.")
+	shortID := save("Limit", "Ask first.")
+	mustParseJSON(t, []byte(run(skill, "skill-rules", "review", "SKILL.md", shortID)), &review)
+	run(skill, "skill-rules", "judge", "SKILL.md", shortID, review.Ticket, "applicable")
+	want := "Approved rules:\n- Keep count < 5.\n- Ask first.\n"
+	if out, diagnostic := inject(skill); out != want || diagnostic != "" {
+		t.Errorf("rules = %q, want %q, stderr %q", out, want, diagnostic)
+	}
+	write("Different job.")
+	if out, diagnostic := inject(skill); out != "" || !strings.Contains(diagnostic, "rules needing review: 2") {
+		t.Errorf("withdrawn approvals: stdout %q, stderr %q", out, diagnostic)
+	}
+	other := gitInit(t, filepath.Join(work, "clone", "rules"))
+	if err := os.WriteFile(filepath.Join(other, "SKILL.md"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{
+		"missing directory": filepath.Join(work, "nope"), "no skill file": repo, "another repository": other,
+	} {
+		if out, diagnostic := inject(dir); out != "" || !strings.HasPrefix(diagnostic, "droids-mem: skill rules unavailable: ") {
+			t.Errorf("%s: stdout %q, stderr %q", name, out, diagnostic)
+		}
+	}
+}
+
 // Runs the adapter's own suite so `go test ./...` covers it.
 func TestOpenCodeAdapter(t *testing.T) {
 	node, err := exec.LookPath("node")
