@@ -61,6 +61,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deleted for good, as before.
 
 ### Added
+- **User rules can be assigned to a project skill.** `droids-mem skill-rules`
+  reviews, judges and reads them. Approved rules follow the skill when you attach
+  it or the model picks it: in OpenCode through an opt-in adapter, in Claude Code
+  through a `skill-rules inject` line in `SKILL.md`. They sit next to the skill
+  text, so they never make the provider reprocess a long chat. `judge --text`
+  stores the short instruction the agent sees; the rules of one skill share 160
+  bytes, and an approval that does not fit is refused. Editing the rule or the
+  skill withdraws the approval, and in OpenCode the rule also leaves the earlier
+  messages at the next prompt. Two rules recorded as conflicting are never shown
+  together. `refresh` lists withheld rules in `needs_review` (the first 10, with a
+  total), so a missing rule is never silent. Approvals follow the exact skill text: they survive
+  branch switches, are shared by worktrees with the same text, and stay separate
+  for packages that each have a skill at the same path. Nothing is assigned or
+  installed automatically (schema v15).
 - **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
   one default `mem_context` call adds, per tier, for the five costliest projects,
   and warns above 10,000.

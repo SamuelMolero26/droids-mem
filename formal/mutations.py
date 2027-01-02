@@ -97,6 +97,9 @@ def check(root):
     reject(root, walk, "!(apart && g.test s)", "true || !(apart && g.test s)", "CallerWalk.lean")
     reject(root, walk, "decide (cap < (callerRows", "decide (cap + 1 < (callerRows", "CallerWalk.lean")
 
+    reject(root, "formal/lean/SkillRules.lean", 'v == "applicable"', 'v == "unsure"', "SkillRules.lean")
+    reject(root, "internal/store/skill_rules.go", "r.verdict='applicable'", "r.verdict='unsure'",
+           "rule_conflict", "TestSkillRules_Lean")
     rules = "formal/lean/ContextRules.lean"
     reject(root, rules, "total - main - titles⟩", "0⟩", "ContextRules.lean")
     budget = "internal/store/context_budget.go"

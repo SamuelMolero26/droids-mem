@@ -7,7 +7,7 @@ import (
 
 // CurrentSchemaVersion is the user_version that a fully-initialized
 // database reports. Bump when adding a new entry to the migrations ladder.
-const CurrentSchemaVersion = 14
+const CurrentSchemaVersion = 15
 
 // migration is one rung in the PRAGMA user_version ladder. Each rung runs
 // inside its own transaction; partial failure rolls back atomically.
@@ -49,6 +49,7 @@ var migrations = []migration{
 	{from: 11, to: 12, fn: rekeyFingerprints},
 	{from: 12, to: 13, sql: migrationV12ToV13},
 	{from: 13, to: 14, sql: migrationV13ToV14},
+	{from: 14, to: 15, sql: migrationV14ToV15},
 }
 
 // migrationV0ToV1 widens the row shape and adds the meta table.
@@ -426,6 +427,32 @@ END;
 // to it: a replaced or evicted memory is deleted for good.
 const migrationV13ToV14 = `
 DROP TABLE archived_memories;
+`
+
+// The review ticket belongs to the observed content, not the identity
+// fingerprint. A change invalidates it even if the next edit reverts the first.
+const migrationV14ToV15 = `
+CREATE TABLE IF NOT EXISTS skill_rules (
+    task_type TEXT NOT NULL,
+    skill TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    ticket TEXT,
+    text TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL CHECK(verdict IN ('pending','applicable','not_applicable','unsure','stale')),
+    PRIMARY KEY(task_type, skill, rule_id)
+);
+CREATE INDEX IF NOT EXISTS idx_skill_rules_memory ON skill_rules(rule_id);
+CREATE TRIGGER IF NOT EXISTS skill_rules_ad AFTER DELETE ON memories BEGIN
+    DELETE FROM skill_rules WHERE rule_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS skill_rules_au
+AFTER UPDATE OF id,task_type,kind,scope,title,what,learned,tags ON memories
+WHEN (OLD.id,OLD.task_type,OLD.kind,OLD.scope,OLD.title,OLD.what,OLD.learned,OLD.tags)
+  IS NOT (NEW.id,NEW.task_type,NEW.kind,NEW.scope,NEW.title,NEW.what,NEW.learned,NEW.tags)
+BEGIN
+    UPDATE skill_rules SET verdict='stale', ticket=NULL WHERE rule_id = OLD.id;
+END;
 `
 
 // rekeyFingerprints replaces word-sorted fingerprints with ordered ones. Rows

@@ -21,7 +21,8 @@ package db
 // ALTER TABLE carries no comment. An inline comment therefore makes a fresh
 // DB permanently unequal to a migrated one and breaks
 // TestInit_FreshMatchesMigratedShape.
-const ddl = ddlTables + FTSSchema + ddlMeta
+// Until the skill tables evolve, fresh databases use the frozen v15 shape.
+const ddl = ddlTables + FTSSchema + ddlMeta + migrationV14ToV15
 
 const ddlTables = `
 CREATE TABLE IF NOT EXISTS memories (

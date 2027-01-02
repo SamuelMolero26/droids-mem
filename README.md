@@ -104,6 +104,59 @@ Without a binding, scoped operations fail and the prompt hook stays silent.
 does not switch projects or grant `mem_get` access.
 CLI and TUI operator commands retain their existing project selection.
 
+### Rules for a specific skill (optional)
+
+`mem_context` shows the newest user rules, which may not include the one a skill
+needs. Assign a rule to a project skill, after reading both:
+
+```sh
+droids-mem skill-rules review .opencode/skills/audit/SKILL.md mem_...   # prints the rule and a ticket
+droids-mem skill-rules judge .opencode/skills/audit/SKILL.md mem_... TICKET applicable \
+  --text "Use real fixtures."                                           # what the agent will see
+```
+
+Editing the rule or the skill file withdraws the approval until you review it
+again; `refresh` lists such rules in `needs_review`. Approvals follow the exact
+skill text, so switching branches or using another worktree keeps them. If two
+worktrees have different versions of a skill, only the last one reviewed holds
+the approval.
+
+The agent sees only the instruction, not the story behind it. All rules of one
+skill share 160 bytes (about 40 tokens), so `--text` is needed for any rule that
+is long. An approval that does not fit is refused. Two rules recorded as
+conflicting are never shown together: approving the second is refused, and if the
+conflict is found later, both wait in `needs_review`. Nothing else drops an
+approved rule. Mentioning a skill by name does nothing, and `droids-mem install`
+sets up neither host.
+
+**OpenCode 2:** copy [`adapter.js`](integrations/opencode/adapter.js) into the
+project's `.opencode/plugins/`. It places the rules next to the skill text, once
+per chat, and does not save them in the transcript. Approvals are read again at
+each prompt, so a withdrawn rule also leaves the earlier messages. Rules waiting
+for a new review are named in the OpenCode log.
+
+**Claude Code:** add two lines to the skill's `SKILL.md`, then review the rules,
+because this edit changes the skill text:
+
+```markdown
+---
+name: audit
+description: Review smoke tests.
+allowed-tools: Bash(droids-mem skill-rules inject *)
+---
+Use real fixtures. Report risks without editing files.
+
+!`droids-mem skill-rules inject "${CLAUDE_SKILL_DIR}" 2>/dev/null || true`
+```
+
+Keep the `allowed-tools` line: without it Claude Code refuses to load the skill.
+The redirect keeps lookup and review notices out of the Claude prompt. Claude
+Code saves the rule in the transcript, so a rule withdrawn mid-session stays
+there until the session is compacted or ends.
+
+**Other hosts**, Codex included, have no automatic delivery and show the command
+as plain text. Read the rules there with `droids-mem skill-rules refresh`.
+
 ## MCP Tools
 
 | Tool | Purpose |

@@ -46,16 +46,21 @@ func (s *Store) hostTaskType(taskType string) string {
 // ambiguous and needs the operator (BindWorkspace). The conditional insert also
 // serializes competing first opens.
 func (s *Store) ResolveWorkspace(ctx context.Context, name, commonDir string) (string, error) {
+	project, err := s.LookupWorkspace(ctx, name, commonDir)
+	if errors.Is(err, sql.ErrNoRows) {
+		project, _, err = s.BindWorkspace(ctx, name, commonDir, false)
+	}
+	return project, err
+}
+
+// LookupWorkspace checks existing ownership without claiming a new project.
+func (s *Store) LookupWorkspace(ctx context.Context, name, commonDir string) (string, error) {
 	project := ProjectSlug(name)
 	if project == "" || commonDir == "" {
 		return "", errors.New("missing or invalid workspace project")
 	}
 	var owner string
 	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, "project.root."+project).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) {
-		project, _, err = s.BindWorkspace(ctx, name, commonDir, false)
-		return project, err
-	}
 	if err != nil {
 		return "", fmt.Errorf("read workspace binding: %w", err)
 	}
