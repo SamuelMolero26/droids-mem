@@ -44,7 +44,8 @@ func buildContextResponseConn(
 		UserRules: []ContextMemory{},
 		Browse:    []ContextMemory{},
 		// Account for the field while selecting. It is removed before return
-		// when the budget did not force any downgrade or omission.
+		// when the budget did not force any downgrade or omission; rules past
+		// the per-mode cap are omitted without it.
 		Reason: contextBudgetReason,
 	}
 
@@ -79,7 +80,7 @@ func buildContextResponseConn(
 	}
 
 	setContextOmissions(resp, expected, selectedByKind)
-	budgetConstrained := resp.OmittedCount > 0
+	budgetConstrained := len(selected) < len(candidates)
 	// Selected candidates were appended in order, so each destination's
 	// response slice lines up with its candidates by position.
 	rules, browse := 0, 0
@@ -164,10 +165,8 @@ func fetchContextCandidatesConn(
 	ruleLimit := maxAlwaysTierUserRules + contextRuleStubs
 	if mode == ModeRefresh {
 		ruleLimit = maxAlwaysTierUserRules
-		expected["user_rule"] = min(rulesTotal, maxAlwaysTierUserRules)
-	} else {
-		expected["user_rule"] = rulesTotal
 	}
+	expected["user_rule"] = rulesTotal
 	rules, err := fetchContextMetadataConn(ctx, conn, "", taskType, "user_rule", ruleLimit, "always")
 	if err != nil {
 		return nil, nil, 0, err

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- merged from identity_lean_test.go ---
@@ -372,6 +373,73 @@ func TestSearch_LeanDefaultMetrics(t *testing.T) {
 		want, _ := exact.Float64()
 		if math.IsNaN(metric.got) || math.Abs(metric.got-want) > 1e-12 {
 			t.Errorf("%s = %g, want Lean %s", metric.name, metric.got, exact.RatString())
+		}
+	}
+}
+
+func TestSearch_LeanPreview(t *testing.T) {
+	var args []string
+	lengths := []int{0, 1, 499, 500, 501, 502, 1000}
+	for _, n := range lengths {
+		args = append(args, strconv.Itoa(n))
+	}
+	want := runSearchLeanModel(t, "LearnedPreview.lean", args)
+	if len(want) != len(lengths) {
+		t.Fatalf("Lean returned %d results for %d cases", len(want), len(lengths))
+	}
+	for i, n := range lengths {
+		for _, char := range []string{"a", "é", "日", "🙂"} {
+			var shown, total int
+			if _, err := fmt.Sscanf(want[i], "%d:%d", &shown, &total); err != nil {
+				t.Fatal(err)
+			}
+			expected := strings.Repeat(char, shown)
+			if total > 0 {
+				expected += fmt.Sprintf("... (%d chars total)", total)
+			}
+			if got := store.LearnedPreview(strings.Repeat(char, n)); got != expected {
+				t.Errorf("%d x %q: Go preview differs, Lean = %s", n, char, want[i])
+			}
+		}
+	}
+}
+
+// The omitted count is read from the rendered text, because that is all an
+// agent sees.
+func TestContext_LeanRules(t *testing.T) {
+	s := newTestStore(t)
+	var args, got []string
+	for total := range 21 {
+		if total > 0 {
+			if _, err := s.Save(t.Context(), userRule(fmt.Sprintf("Policy %02d", total), fmt.Sprintf("Owners%02d review module%02d", total, total))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, mode := range []store.ContextMode{store.ModeOrient, store.ModeDeep, store.ModeRefresh} {
+			resp, err := s.Context(t.Context(), store.ContextRequest{TaskType: "go_style", Mode: mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Reason != "" {
+				t.Errorf("%s with %d rules: reason = %q, but the budget was not reached", mode, total, resp.Reason)
+			}
+			omitted := 0
+			if _, line, ok := strings.Cut(store.RenderContext("sess_1", resp, time.Now()), "\nomitted: "); ok {
+				if _, err := fmt.Sscanf(line, "%d user_rule", &omitted); err != nil {
+					t.Fatalf("omitted line %q: %v", line, err)
+				}
+			}
+			args = append(args, fmt.Sprintf("%s:%d", mode, total))
+			got = append(got, fmt.Sprintf("%d:%d:%d", len(resp.UserRules), len(resp.Browse), omitted))
+		}
+	}
+	want := runSearchLeanModel(t, "ContextRules.lean", args)
+	if len(want) != len(args) {
+		t.Fatalf("Lean returned %d results for %d cases", len(want), len(args))
+	}
+	for i := range args {
+		if got[i] != want[i] {
+			t.Errorf("%s rules: Go = %s, Lean = %s", args[i], got[i], want[i])
 		}
 	}
 }

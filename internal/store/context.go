@@ -73,8 +73,8 @@ type ContextResponse struct {
 	UserRulesTotal int             `json:"user_rules_total"`
 	Browse         []ContextMemory `json:"browse"`
 	// StubbedCount counts returned memories without a complete body. Omitted
-	// counts memories the selected mode would otherwise return but the encoded
-	// response budget could not carry.
+	// counts memories left out by the encoded response budget, plus user rules
+	// past the mode's cap.
 	PendingReviews []PendingReview `json:"pending_reviews,omitempty"` // judge with mem_judge
 	StubbedCount   int             `json:"stubbed_count,omitempty"`
 	OmittedCount   int             `json:"omitted_count,omitempty"`

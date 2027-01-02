@@ -521,40 +521,6 @@ func TestOrigin_CheckConstraint(t *testing.T) {
 	}
 }
 
-// assertColumnParity is the D5/SM-R8 archived_memories drift guard: the table
-// must carry exactly the memories column set plus archived_at. It is lazy-safe
-// by design — no shared column-const in prod, just a test-time comparison — so
-// a future ALTER on memories that forgets its archived_memories mirror fails
-// loud here instead of silently dropping a column at archive time. The guard
-// runs against fresh AND migrated databases (SM-R8).
-func assertColumnParity(t *testing.T, conn *sql.DB) {
-	t.Helper()
-	memCols := tableColumns(t, conn, "memories")
-	archCols := tableColumns(t, conn, "archived_memories")
-
-	want := make(map[string]bool, len(memCols)+1)
-	for _, c := range memCols {
-		want[c] = true
-	}
-	want["archived_at"] = true
-
-	got := make(map[string]bool, len(archCols))
-	for _, c := range archCols {
-		got[c] = true
-	}
-
-	for c := range want {
-		if !got[c] {
-			t.Errorf("archived_memories missing column %q (present in memories ∪ {archived_at})", c)
-		}
-	}
-	for c := range got {
-		if !want[c] {
-			t.Errorf("archived_memories has extra column %q not in memories ∪ {archived_at}", c)
-		}
-	}
-}
-
 // v6→v7 widens the three recency-serving indexes to 4 columns (ADR-0033):
 // task_type/kind, created_at, and origin composites all end in
 // `created_at DESC, id DESC` so the newest-first tiebreak never needs a temp
@@ -632,9 +598,6 @@ func TestMigrate_V8toV9AddsAuthoredAtBackfillsCreatedAt(t *testing.T) {
 	if !slices.Contains(tableColumns(t, conn, "memories"), "authored_at") {
 		t.Fatal("migrated DB missing memories.authored_at")
 	}
-	if !slices.Contains(tableColumns(t, conn, "archived_memories"), "authored_at") {
-		t.Fatal("migrated DB missing archived_memories.authored_at")
-	}
 	var authoredAt int64
 	if err := conn.QueryRow(`SELECT authored_at FROM memories WHERE id = 'mem_au'`).Scan(&authoredAt); err != nil {
 		t.Fatalf("read authored_at: %v", err)
@@ -657,10 +620,4 @@ func equalStringSlices(a, b []string) bool {
 		}
 	}
 	return true
-}
-
-func TestArchivedMemories_ColumnParityWithMemories(t *testing.T) {
-	t.Run("fresh", func(t *testing.T) {
-		assertColumnParity(t, newTestDB(t))
-	})
 }

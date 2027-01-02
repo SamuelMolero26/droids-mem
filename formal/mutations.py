@@ -97,6 +97,24 @@ def check(root):
     reject(root, walk, "!(apart && g.test s)", "true || !(apart && g.test s)", "CallerWalk.lean")
     reject(root, walk, "decide (cap < (callerRows", "decide (cap + 1 < (callerRows", "CallerWalk.lean")
 
+    rules = "formal/lean/ContextRules.lean"
+    reject(root, rules, "total - main - titles⟩", "0⟩", "ContextRules.lean")
+    budget = "internal/store/context_budget.go"
+    # The original defect: refresh hid every rule past the fifth.
+    reject(root, budget, 'expected["user_rule"] = rulesTotal',
+           'expected["user_rule"] = min(rulesTotal, ruleLimit)',
+           "rules: Go = ", "TestContext_LeanRules")
+    reject(root, budget, "budgetConstrained := len(selected) < len(candidates)",
+           "budgetConstrained := resp.OmittedCount > 0",
+           "the budget was not reached", "TestContext_LeanRules")
+    reject(root, "formal/lean/LearnedPreview.lean", "learned.length ≤ cap then",
+           "learned.length ≤ cap + 1 then", "LearnedPreview.lean")
+    preview = "internal/store/search_compact.go"
+    reject(root, preview, "len(runes) <= LearnedPreviewMaxRunes", "len(runes) < LearnedPreviewMaxRunes",
+           "Go preview differs", "TestSearch_LeanPreview")
+    reject(root, preview, "len(runes) <= LearnedPreviewMaxRunes", "len(runes) <= LearnedPreviewMaxRunes+1",
+           "Go preview differs", "TestSearch_LeanPreview")
+
     hook = "cmd/droids-mem/session_recall.go"
     reject(root, hook, "projectSize/5 {", "projectSize/4 {",
            ", Lean ", "TestRecall_LeanGate")

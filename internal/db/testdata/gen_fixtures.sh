@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gen_fixtures.sh — regenerates the golden per-version schema fixtures
-# (schema_v0.sql … schema_v12.sql) in this directory.
+# (schema_v0.sql … schema_v13.sql) in this directory.
 #
 # Each fixture is the sqlite_master dump of a database replayed through the
 # first N ladder rungs, plus a trailing `PRAGMA user_version = N;` stamp so a
@@ -243,6 +243,31 @@ CREATE UNIQUE INDEX idx_memories_fingerprint ON memories(fingerprint, task_type,
 SQL
 }
 
+apply_rung1213() {
+    sqlite3 "$db" <<'SQL'
+-- Pairs a save surfaced for the agent to judge. An edit or delete of either
+-- side drops the pair, so no verdict outlives the text it judged.
+CREATE TABLE IF NOT EXISTS memory_pairs (
+    new_id     TEXT    NOT NULL,
+    old_id     TEXT    NOT NULL,
+    verdict    TEXT    NOT NULL DEFAULT 'pending'
+        CHECK(verdict IN ('pending','compatible','conflicts','stale')),
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (new_id, old_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_pairs_old ON memory_pairs(old_id);
+CREATE TRIGGER IF NOT EXISTS memory_pairs_ad
+AFTER DELETE ON memories BEGIN
+    DELETE FROM memory_pairs WHERE new_id = OLD.id OR old_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS memory_pairs_au
+AFTER UPDATE OF title, what, learned ON memories
+WHEN OLD.title IS NOT NEW.title OR OLD.what IS NOT NEW.what OR OLD.learned IS NOT NEW.learned BEGIN
+    UPDATE memory_pairs SET verdict = 'stale' WHERE new_id = OLD.id OR old_id = OLD.id;
+END;
+SQL
+}
+
 # dump_fixture writes the current sqlite_master as re-executable SQL plus the
 # user_version stamp. ORDER BY reproduces a loadable file: user objects first,
 # then indexes, then triggers. Excluded: the FTS5 shadow tables
@@ -283,3 +308,5 @@ apply_rung1011
 dump_fixture schema_v11.sql 11
 # Rung 11→12 rewrites data only, so v12 has the v11 shape.
 dump_fixture schema_v12.sql 12
+apply_rung1213
+dump_fixture schema_v13.sql 13
