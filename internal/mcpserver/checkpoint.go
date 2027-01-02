@@ -34,7 +34,7 @@ func checkpointToolDef() mcp.Tool {
 func checkpointHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, checkpointArgs) (*mcp.CallToolResult, error) {
 	return func(ctx context.Context, _ mcp.CallToolRequest, a checkpointArgs) (*mcp.CallToolResult, error) {
 		if a.Decline && (a.Title != "" || a.What != "" || a.Learned != "") {
-			return toolErr(errors.New("decline cannot be combined with recap text")), nil
+			return toolErr(&store.ValidationError{Field: "decline", Message: "decline cannot be combined with recap text"}), nil
 		}
 		sessionID := "codex_" + a.SessionID
 		if err := store.ValidateSessionID(sessionID); err != nil {
@@ -57,6 +57,9 @@ func checkpointHandler(st *store.Store) func(context.Context, mcp.CallToolReques
 			})
 			return err
 		})
+		if errors.Is(err, state.ErrNoCheckpoint) {
+			err = &store.ValidationError{Field: "turn_id", Message: err.Error()}
+		}
 		if err != nil {
 			return toolErr(err), nil
 		}

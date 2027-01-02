@@ -10,6 +10,9 @@ import (
 
 const codexCheckpointExt = ".codex-checkpoint"
 
+// ErrNoCheckpoint means the hook asked for no recap that matches the call.
+var ErrNoCheckpoint = errors.New("no pending checkpoint for this session, turn and project")
+
 type codexCheckpoint struct {
 	Count     int    `json:"count"`
 	Requested int    `json:"requested"`
@@ -60,7 +63,7 @@ func RequestCodexCheckpoint(sessionID, turnID, project string) (bool, error) {
 func CompleteCodexCheckpoint(sessionID, turnID, project string, complete func() error) error {
 	return updateCodexCheckpoint(sessionID, func(checkpoint *codexCheckpoint) (bool, error) {
 		if project == "" || checkpoint.Requested == 0 || checkpoint.TurnID != turnID || checkpoint.Project != project {
-			return false, errors.New("no pending checkpoint for this session, turn and project")
+			return false, ErrNoCheckpoint
 		}
 		if err := complete(); err != nil {
 			return false, err

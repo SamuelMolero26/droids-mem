@@ -125,6 +125,7 @@ CLI and TUI operator commands retain their existing project selection.
 | `mem_get` | Fetch one complete memory by ID |
 | `mem_corpus` | List the project's recent sessions, each opened with `mem_get` |
 | `mem_judge` | Record whether two related lessons agree, conflict, or one replaces the other |
+| `mem_checkpoint` | Save or decline the recap the Codex Stop hook asked for (stdio only) |
 | `graph_symbol` | Return one symbol's source, callers, callees, and blast size |
 | `graph_package` | List exported signatures for a package or directory; use `.` for a bounded repository overview |
 | `graph_build_wait` | Wait for a repository graph to become fresh |
