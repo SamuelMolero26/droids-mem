@@ -78,6 +78,34 @@ func TestInstallCodexUsesEffectiveHomeAndRefreshesManagedCommand(t *testing.T) {
 	}
 }
 
+// Codex asks before every tool that writes, and codex exec cancels it. Install
+// approves the whole server, but never over a choice the user already made.
+func TestEditCodexConfigApprovesToolsOnce(t *testing.T) {
+	const approve = `default_tools_approval_mode = "approve"`
+	const prompt = `default_tools_approval_mode = "prompt"`
+	const server = "command = \"/bin/droids-mem\"\nargs = [\"serve\", \"--stdio\"]\n"
+	const inline = `command = "/bin/droids-mem", args = ["serve", "--stdio"]`
+	for _, tc := range []struct{ name, in, want, not string }{
+		{"new config", "", approve, ""},
+		{"new inline server", "mcp_servers = { other = { command = \"o\" } }\n", approve, ""},
+		{"existing server", codexMCPMarker + "\n" + server, approve, ""},
+		{"existing dotted keys", "[mcp_servers]\ndroids-mem.command = \"/bin/droids-mem\"\ndroids-mem.args = [\"serve\", \"--stdio\"]\n", "droids-mem." + approve, ""},
+		{"existing inline server", "mcp_servers = { droids-mem = { " + inline + " } }\n", approve, ""},
+		{"user wants to be asked", codexMCPMarker + "\n" + server + prompt + "\n", prompt, approve},
+		{"user wants to be asked, inline", "mcp_servers = { droids-mem = { " + inline + ", " + prompt + " } }\n", prompt, approve},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _, err := editCodexConfig(tc.in, "/bin/droids-mem")
+			if err != nil || strings.Count(got, tc.want) != 1 || (tc.not != "" && strings.Contains(got, tc.not)) {
+				t.Fatalf("config = %q, %v, want one %q", got, err, tc.want)
+			}
+			if again, changed, err := editCodexConfig(got, "/bin/droids-mem"); err != nil || changed || again != got {
+				t.Errorf("second install changed it: %q, %v", again, err)
+			}
+		})
+	}
+}
+
 func TestEditCodexConfigPreservesInlineMCPServers(t *testing.T) {
 	sibling := ` other = { command = "other", args = ["comma, brace} # marker"] }`
 	start, end := "mcp_servers = {", " } # keep sibling comment\n"

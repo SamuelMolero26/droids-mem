@@ -468,8 +468,8 @@ func TestE2E_InstallAllCoversCodexAndOpencode(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".config", "opencode")); !os.IsNotExist(err) {
 		t.Errorf("absent host's config dir was created: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml")); !strings.Contains(string(b), "[mcp_servers.droids-mem]") {
-		t.Errorf("codex config missing registration:\n%s", b)
+	if b, _ := os.ReadFile(filepath.Join(home, ".codex", "config.toml")); !strings.Contains(string(b), "[mcp_servers.droids-mem]") || !strings.Contains(string(b), `default_tools_approval_mode = "approve"`) {
+		t.Errorf("codex config missing registration or tool approval:\n%s", b)
 	}
 
 	var u struct {

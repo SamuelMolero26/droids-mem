@@ -17,6 +17,11 @@ const codexMCPMarker = "[mcp_servers.droids-mem]"
 var codexServerKey = []string{"mcp_servers", "droids-mem"}
 var codexMemEnv = []string{"DROIDS_MEM_PROJECT", "DROIDS_MEM_HOME", "DROIDS_MEM_DB"}
 
+// codexApproval lets agents use the tools without a prompt per call, which
+// codex exec cannot show and cancels. A mode set for one tool still wins.
+const codexApprovalKey = "default_tools_approval_mode"
+const codexApproval = codexApprovalKey + ` = "approve"`
+
 var codexStdioArgs = regexp.MustCompile(`^\[\s*(?:"serve"|'serve')\s*,\s*(?:"--stdio"|'--stdio')\s*(?:,\s*)?\]$`)
 
 func codexHome() (string, error) {
@@ -37,8 +42,8 @@ func tomlQuote(value string) string {
 
 func codexMCPBlock(self string) string {
 	return fmt.Sprintf(
-		"%s\ncommand = %s\nargs = [\"serve\", \"--stdio\"]\nenv_vars = [%s]\n",
-		codexMCPMarker, tomlQuote(self), codexEnvValues(codexMemEnv),
+		"%s\ncommand = %s\nargs = [\"serve\", \"--stdio\"]\nenv_vars = [%s]\n%s\n",
+		codexMCPMarker, tomlQuote(self), codexEnvValues(codexMemEnv), codexApproval,
 	)
 }
 
@@ -67,10 +72,10 @@ func editCodexConfig(content, self string) (string, bool, error) {
 	}
 	var table []string
 	var kept strings.Builder
-	present, stdio, removedSuffix := false, false, false
+	present, stdio, approval, removedSuffix := false, false, false, false
 	commandIndex, commandOffset := -1, 0
 	envIndex, envOffset := -1, 0
-	var envKey string
+	var prefix string
 	for i, statement := range statements {
 		line := strings.TrimSpace(statement)
 		if line == "" || line[0] == '#' {
@@ -147,10 +152,8 @@ func editCodexConfig(content, self string) (string, bool, error) {
 			present = true
 			commandIndex = i
 			commandOffset = strings.Index(statement, line) + len(line) - len(value)
-			prefix := strings.Join(codexServerKey[len(table):], ".")
-			envKey = "env_vars"
-			if prefix != "" {
-				envKey = prefix + "." + envKey
+			if prefix = strings.Join(codexServerKey[len(table):], "."); prefix != "" {
+				prefix += "."
 			}
 		case "url":
 			present = true
@@ -159,6 +162,8 @@ func editCodexConfig(content, self string) (string, bool, error) {
 		case "env_vars":
 			envIndex = i
 			envOffset = strings.Index(statement, line) + len(line) - len(value)
+		case codexApprovalKey:
+			approval = true
 		}
 	}
 	if self == "" {
@@ -178,10 +183,12 @@ func editCodexConfig(content, self string) (string, bool, error) {
 		}
 		statement := statements[commandIndex]
 		statements[commandIndex] = statement[:commandOffset] + updateCodexCommand(statement[commandOffset:], self)
+		missing := ""
+		if !approval {
+			missing = prefix + codexApproval + "\n"
+		}
 		if envIndex < 0 {
-			statement = strings.TrimSuffix(statements[commandIndex], "\n")
-			statements[commandIndex] = statement + "\n" + envKey +
-				" = [" + codexEnvValues(codexMemEnv) + "]\n"
+			missing = prefix + "env_vars = [" + codexEnvValues(codexMemEnv) + "]\n" + missing
 		} else {
 			statement = statements[envIndex]
 			next, err := addCodexEnvVars(statement[envOffset:])
@@ -189,6 +196,9 @@ func editCodexConfig(content, self string) (string, bool, error) {
 				return content, false, err
 			}
 			statements[envIndex] = statement[:envOffset] + next
+		}
+		if missing != "" {
+			statements[commandIndex] = strings.TrimSuffix(statements[commandIndex], "\n") + "\n" + missing
 		}
 		next := strings.Join(statements, "")
 		return next, next != content, nil

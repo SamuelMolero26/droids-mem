@@ -148,8 +148,8 @@ func editInlineCodexServers(table, self string) (string, error) {
 		return table[:field.value] + next + table[field.end:], nil
 	}
 	entry := fmt.Sprintf(
-		"%s = { command = %s, args = [\"serve\", \"--stdio\"], env_vars = [%s] }",
-		server, tomlQuote(self), codexEnvValues(codexMemEnv),
+		"%s = { command = %s, args = [\"serve\", \"--stdio\"], env_vars = [%s], %s }",
+		server, tomlQuote(self), codexEnvValues(codexMemEnv), codexApproval,
 	)
 	return appendInlineField(table, fields, entry), nil
 }
@@ -160,7 +160,7 @@ func editInlineCodexStdio(table, prefix, self string) (string, error) {
 		return "", err
 	}
 	var command, env *inlineField
-	stdio := false
+	stdio, approval := false, false
 	for _, field := range fields {
 		key := field.key
 		if prefix != "" && key[0] == prefix {
@@ -178,17 +178,21 @@ func editInlineCodexStdio(table, prefix, self string) (string, error) {
 			env = &field
 		case "args":
 			stdio = isCodexStdioArgs(table[field.value:field.end])
+		case codexApprovalKey:
+			approval = true
 		}
 	}
 	if command == nil || !stdio {
 		return table, nil
 	}
+	if prefix != "" {
+		prefix += "."
+	}
+	if !approval {
+		table = appendInlineField(table, fields, prefix+codexApproval)
+	}
 	if env == nil {
-		name := "env_vars"
-		if prefix != "" {
-			name = prefix + "." + name
-		}
-		table = appendInlineField(table, fields, name+" = ["+codexEnvValues(codexMemEnv)+"]")
+		table = appendInlineField(table, fields, prefix+"env_vars = ["+codexEnvValues(codexMemEnv)+"]")
 	}
 	// Edit back to front so the earlier value span stays valid.
 	if env != nil && env.value < command.value {

@@ -70,7 +70,8 @@ func newInstallCmd() *cobra.Command {
 			"that host's config instead (Codex: config.toml under CODEX_HOME or ~/.codex; OpenCode:\n" +
 			"~/.config/opencode/opencode.json) and, with --project, appends the\n" +
 			"code-graph guidance to ./AGENTS.md. Codex also gets the session hooks\n" +
-			"in its hooks.json; trust them with /hooks. Idempotent;\n" +
+			"in its hooks.json; trust them with /hooks. Its droids-mem tools are\n" +
+			"approved to run without asking, unless you set a mode. Idempotent;\n" +
 			"--all not supported.\n\n" +
 			"--all also appends the code-graph guidance to CLAUDE.md.",
 		RunE: func(cmd *cobra.Command, args []string) error {
