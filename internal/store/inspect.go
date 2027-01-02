@@ -32,6 +32,7 @@ type Memory struct {
 	// mem_context rows as the agent-facing age signal; the MCP instructions
 	// teach how to read it.
 	AuthoredAt int64 `json:"authored_at"`
+	Pinned     bool  `json:"pinned,omitempty"`
 	// Related lists pending and conflicting neighbours; set by Get.
 	Related []Connection `json:"related,omitempty"`
 }
@@ -198,12 +199,12 @@ func (s *Store) GetRow(ctx context.Context, id string) (*Memory, error) {
 
 // memoryCols is the column list scanMemory reads, in scan order.
 const memoryCols = `id, session_id, task_type, kind, title, what, learned, tags, fingerprint, created_at, updated_at,
-		       expand_count, COALESCE(last_expanded_at, 0), scope, authored_at`
+		       expand_count, COALESCE(last_expanded_at, 0), scope, authored_at, pinned`
 
 // scanMemory scans one memoryCols row from a *sql.Row or *sql.Rows.
 func scanMemory(sc interface{ Scan(...any) error }) (Memory, error) {
 	var m Memory
-	if err := sc.Scan(&m.ID, &m.SessionID, &m.TaskType, &m.Kind, &m.Title, &m.What, &m.Learned, &m.Tags, &m.Fingerprint, &m.CreatedAt, &m.UpdatedAt, &m.ExpandCount, &m.LastExpandedAt, &m.Scope, &m.AuthoredAt); err != nil {
+	if err := sc.Scan(&m.ID, &m.SessionID, &m.TaskType, &m.Kind, &m.Title, &m.What, &m.Learned, &m.Tags, &m.Fingerprint, &m.CreatedAt, &m.UpdatedAt, &m.ExpandCount, &m.LastExpandedAt, &m.Scope, &m.AuthoredAt, &m.Pinned); err != nil {
 		return Memory{}, err
 	}
 	return m, nil

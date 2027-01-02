@@ -22,6 +22,45 @@ func registerTools(s *server.MCPServer, st *store.Store) {
 	s.AddTool(getToolDef(), mcp.NewTypedToolHandler(getHandler(st)))
 	s.AddTool(corpusToolDef(), mcp.NewTypedToolHandler(corpusHandler(st)))
 	s.AddTool(judgeToolDef(), mcp.NewTypedToolHandler(judgeHandler(st)))
+	s.AddTool(pinToolDef(), mcp.NewTypedToolHandler(pinHandler(st)))
+}
+
+// ---------- mem_pin ----------
+
+type pinArgs struct {
+	ID     string `json:"id"`
+	Pinned *bool  `json:"pinned,omitempty"`
+}
+
+func pinToolDef() mcp.Tool {
+	return mcp.NewTool("mem_pin",
+		mcp.WithDescription("Only when the user asks: keep a user_rule in every mem_context, or a session_summary for good."),
+		mcp.WithString("id", mcp.Required()),
+		mcp.WithBoolean("pinned",
+			mcp.Description("false unpins."),
+			mcp.DefaultBool(true)),
+	)
+}
+
+func pinHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, pinArgs) (*mcp.CallToolResult, error) {
+	return func(ctx context.Context, _ mcp.CallToolRequest, a pinArgs) (*mcp.CallToolResult, error) {
+		pinned := a.Pinned == nil || *a.Pinned
+		p, err := st.Pin(ctx, a.ID, pinned)
+		if err != nil {
+			return toolErr(err), nil
+		}
+		if p == nil {
+			return mcp.NewToolResultError(fmt.Sprintf("memory %q not found in the bound project", a.ID)), nil
+		}
+		status := "unpinned"
+		if pinned {
+			status = "pinned"
+		}
+		return toolJSON(struct {
+			Status string `json:"status"`
+			ID     string `json:"id"`
+		}{status, p.ID})
+	}
 }
 
 // ---------- mem_judge ----------

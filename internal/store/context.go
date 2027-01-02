@@ -60,6 +60,7 @@ type ContextMemory struct {
 	AuthoredAt     int64  `json:"authored_at"`
 	ExpandCount    int    `json:"expand_count,omitempty"`
 	LastExpandedAt int64  `json:"last_expanded_at,omitempty"`
+	Pinned         bool   `json:"pinned,omitempty"`
 	// ConflictsWith names lessons judged to contradict this one.
 	ConflictsWith []string `json:"conflicts_with,omitempty"`
 }

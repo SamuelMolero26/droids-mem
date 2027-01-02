@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS memories (
     last_expanded_at      INTEGER,
     origin                TEXT    NOT NULL DEFAULT 'manual' CHECK(origin IN ('manual','auto')),
     authored_at           INTEGER NOT NULL DEFAULT 0,
+    pinned                INTEGER NOT NULL DEFAULT 0,
     CHECK(updated_at >= created_at)
 );
 

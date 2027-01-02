@@ -7,7 +7,7 @@ import (
 
 // CurrentSchemaVersion is the user_version that a fully-initialized
 // database reports. Bump when adding a new entry to the migrations ladder.
-const CurrentSchemaVersion = 15
+const CurrentSchemaVersion = 16
 
 // migration is one rung in the PRAGMA user_version ladder. Each rung runs
 // inside its own transaction; partial failure rolls back atomically.
@@ -50,6 +50,7 @@ var migrations = []migration{
 	{from: 12, to: 13, sql: migrationV12ToV13},
 	{from: 13, to: 14, sql: migrationV13ToV14},
 	{from: 14, to: 15, sql: migrationV14ToV15},
+	{from: 15, to: 16, sql: migrationV15ToV16},
 }
 
 // migrationV0ToV1 widens the row shape and adds the meta table.
@@ -453,6 +454,12 @@ WHEN (OLD.id,OLD.task_type,OLD.kind,OLD.scope,OLD.title,OLD.what,OLD.learned,OLD
 BEGIN
     UPDATE skill_rules SET verdict='stale', ticket=NULL WHERE rule_id = OLD.id;
 END;
+`
+
+// migrationV15ToV16 brings back the pin that rung 9→10 dropped, now with a
+// writer and two readers: mem_context order and session recap retention.
+const migrationV15ToV16 = `
+ALTER TABLE memories ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 `
 
 // rekeyFingerprints replaces word-sorted fingerprints with ordered ones. Rows

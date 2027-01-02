@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # gen_fixtures.sh — regenerates the golden per-version schema fixtures
-# (schema_v0.sql … schema_v14.sql) in this directory.
+# (schema_v0.sql … schema_v15.sql) in this directory.
 #
 # Each fixture is the sqlite_master dump of a database replayed through the
 # first N ladder rungs, plus a trailing `PRAGMA user_version = N;` stamp so a
@@ -312,3 +312,27 @@ apply_rung1213
 dump_fixture schema_v13.sql 13
 sqlite3 "$db" 'DROP TABLE archived_memories;'
 dump_fixture schema_v14.sql 14
+sqlite3 "$db" <<'SQL'
+CREATE TABLE IF NOT EXISTS skill_rules (
+    task_type TEXT NOT NULL,
+    skill TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    ticket TEXT,
+    text TEXT NOT NULL DEFAULT '',
+    verdict TEXT NOT NULL CHECK(verdict IN ('pending','applicable','not_applicable','unsure','stale')),
+    PRIMARY KEY(task_type, skill, rule_id)
+);
+CREATE INDEX IF NOT EXISTS idx_skill_rules_memory ON skill_rules(rule_id);
+CREATE TRIGGER IF NOT EXISTS skill_rules_ad AFTER DELETE ON memories BEGIN
+    DELETE FROM skill_rules WHERE rule_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS skill_rules_au
+AFTER UPDATE OF id,task_type,kind,scope,title,what,learned,tags ON memories
+WHEN (OLD.id,OLD.task_type,OLD.kind,OLD.scope,OLD.title,OLD.what,OLD.learned,OLD.tags)
+  IS NOT (NEW.id,NEW.task_type,NEW.kind,NEW.scope,NEW.title,NEW.what,NEW.learned,NEW.tags)
+BEGIN
+    UPDATE skill_rules SET verdict='stale', ticket=NULL WHERE rule_id = OLD.id;
+END;
+SQL
+dump_fixture schema_v15.sql 15

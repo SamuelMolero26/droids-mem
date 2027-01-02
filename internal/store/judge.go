@@ -309,6 +309,9 @@ func (s *Store) Judge(ctx context.Context, req JudgeRequest) (*JudgeResponse, er
 		resp = &JudgeResponse{State: next}
 		if next == "retired" {
 			resp.Retired = req.OtherID
+			if err := keepPinConn(ctx, conn, req.ID, req.OtherID); err != nil {
+				return err
+			}
 			_, err = conn.ExecContext(ctx, `DELETE FROM memories WHERE id = ?`, req.OtherID)
 		} else {
 			_, err = conn.ExecContext(ctx, `

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -343,5 +344,69 @@ func TestCorpusHandler_ProjectRecapsOpenDirectly(t *testing.T) {
 	}
 	if !res.IsError || !strings.Contains(errText(t, res), "project_unbound") {
 		t.Errorf("unbound corpus = %+v, want project_unbound", res)
+	}
+}
+
+// An agent can pin, see what is pinned, and get out of a full set of pins using
+// only what the tools return.
+func TestPinHandler(t *testing.T) {
+	ctx := t.Context()
+	base := newTestStore(t)
+	st := base.ForProject("pins")
+	var ids []string
+	for i := range 7 {
+		r, err := st.Save(ctx, store.SaveRequest{TaskType: "pins", Kind: "user_rule",
+			Title: fmt.Sprintf("Rule %d", i), What: "w", Learned: fmt.Sprintf("Do thing %d.", i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, store.ShortID(r.ID))
+	}
+	pin := func(id string, pinned *bool) *mcp.CallToolResult {
+		t.Helper()
+		res, err := pinHandler(st)(ctx, mcp.CallToolRequest{}, pinArgs{ID: id, Pinned: pinned})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	rules := func() string {
+		t.Helper()
+		res, err := contextHandler(st)(ctx, mcp.CallToolRequest{}, contextArgs{TaskType: "pins", Mode: "refresh"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return okText(t, res)
+	}
+	if strings.Contains(rules(), "pinned") {
+		t.Error("an unused feature costs tokens")
+	}
+	if got := okText(t, pin(ids[0], nil)); got != `{"status":"pinned","id":"`+ids[0]+`"}` {
+		t.Errorf("pin = %s", got)
+	}
+	table := rules()
+	first := strings.Split(table, "\n")[2]
+	if !strings.Contains(table, ",pinned") || !strings.Contains(first, ids[0]) || !strings.Contains(first, "Do thing 0.") || !strings.Contains(first, "yes") {
+		t.Errorf("the pinned rule must lead, in full and marked: %s", table)
+	}
+	got, err := getHandler(st)(ctx, mcp.CallToolRequest{}, getArgs{ID: ids[0]})
+	if err != nil || !strings.Contains(okText(t, got), `"pinned":true`) {
+		t.Errorf("mem_get hides the pin: %v", err)
+	}
+	for _, id := range ids[1:5] {
+		okText(t, pin(id, nil))
+	}
+	full := pin(ids[5], nil)
+	text := full.Content[0].(mcp.TextContent).Text
+	if !full.IsError || !strings.Contains(text, "pin_limit") || !strings.Contains(text, ids[3]) || !strings.Contains(text, "Rule 3") {
+		t.Errorf("a full set must name the current pins: %s", text)
+	}
+	off := false
+	if got := okText(t, pin(ids[3], &off)); !strings.Contains(got, `"unpinned"`) {
+		t.Errorf("unpin = %s", got)
+	}
+	okText(t, pin(ids[5], nil))
+	if !pin("mem_missing", nil).IsError {
+		t.Error("pinned a missing memory")
 	}
 }

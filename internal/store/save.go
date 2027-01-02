@@ -225,16 +225,21 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	// Validate the whole request under the lock, before a duplicate or force
 	// can return early. Operator saves retain their historical no-op behavior.
 	if s.project != nil && req.Supersedes != "" {
-		var local bool
+		var pinned bool
 		err := conn.QueryRowContext(ctx, `
-			SELECT EXISTS(SELECT 1 FROM memories WHERE id=? AND task_type=? AND kind=? AND scope=?)`,
-			req.Supersedes, req.TaskType, req.Kind, req.Scope).Scan(&local)
+			SELECT pinned FROM memories WHERE id=? AND task_type=? AND kind=? AND scope=?`,
+			req.Supersedes, req.TaskType, req.Kind, req.Scope).Scan(&pinned)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, &ValidationError{Field: "supersedes", Code: "invalid_target",
+				Message: "replacement target missing or outside the bound project, kind or scope"}
+		}
 		if err != nil {
 			return nil, fmt.Errorf("check replacement target: %w", err)
 		}
-		if !local {
-			return nil, &ValidationError{Field: "supersedes", Code: "invalid_target",
-				Message: "replacement target missing or outside the bound project, kind or scope"}
+		if pinned {
+			return nil, &ValidationError{Field: "supersedes", Code: "pinned_target",
+				Message:    "the replacement target is pinned",
+				Suggestion: "ask the user first; then save without supersedes and call mem_judge with verdict=supersedes and confirmed=true"}
 		}
 	}
 
@@ -332,6 +337,9 @@ func (s *Store) Save(ctx context.Context, req SaveRequest) (*SaveResponse, error
 	// returns earlier and is its own replacement.
 	var supersededID string
 	if req.Supersedes != "" {
+		if err := keepPinConn(ctx, conn, id, req.Supersedes); err != nil {
+			return nil, err
+		}
 		res, err := conn.ExecContext(ctx,
 			`DELETE FROM memories WHERE id=? AND kind=? AND task_type=? AND scope=?`,
 			req.Supersedes, req.Kind, req.TaskType, req.Scope)
