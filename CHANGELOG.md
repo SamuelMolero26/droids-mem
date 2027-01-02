@@ -125,9 +125,6 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   only reads, so Codex treated all of them as able to change data, and cancelled
   them in `codex exec`. MCP memory lookups leave expansion counters untouched.
   Tools that write still ask (#317).
-- **Automatic recap retention stays within a project.** The 30-entry limit
-  applies to personal automatic recaps within each project. Older recaps from
-  the same session are the first to expire.
 - **`uninstall --host codex` no longer leaves Codex unable to start.** Tool
   approvals were left behind without their server, which Codex rejects as an
   invalid config. Uninstall removes the server's approvals and preserves

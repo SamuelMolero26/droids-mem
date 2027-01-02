@@ -142,9 +142,7 @@ does not fit remains a stub; candidates that do not fit at all are counted in
 budget effects. Recover stubs with `mem_get`; recover omissions with
 `mem_search` then `mem_get`.
 
-Each project retains five personal manual session summaries and 30 personal automatic
-session summaries. Automatic retention evicts older summaries from the same session
-first, then the oldest remaining summaries. Shared summaries are outside both limits.
+Session retention: on `session_summary` save, delete oldest if > 5 for that `task_type`.
 
 ## CLI contract
 

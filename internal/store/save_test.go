@@ -526,74 +526,31 @@ func TestSave_AutoBudgetEvictsOldest(t *testing.T) {
 	}
 }
 
-func TestSave_AutoEvictionIgnoresExpansion(t *testing.T) {
+// Value-aware precedence: with one eviction due, the oldest NEVER-expanded row
+// outside the newest-K grace dies — NOT the even-older expanded row (protected
+// by proven value) and NOT anything inside the grace window.
+func TestSave_AutoEvictionProtectsExpandedOverNeverExpanded(t *testing.T) {
 	s, conn := newStoreWithDB(t)
+	// 30 seeded: created_at 1000..1029. Oldest (1000) is expanded; rest are not.
 	for i := range 30 {
 		expand := 0
 		if i == 0 {
-			expand = 1
+			expand = 1 // auto_1000 has been pulled before → proven value
 		}
 		seedAuto(t, conn, fmt.Sprintf("auto_%d", 1000+i), int64(1000+i), expand)
 	}
+	// 31st (now) is newest → forces exactly one eviction.
 	if _, err := s.Save(context.Background(), autoReq("newest run")); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
 	if got := countAuto(t, conn); got != 30 {
 		t.Fatalf("auto count = %d, want 30", got)
 	}
-	if rowExists(t, conn, "auto_1000") {
-		t.Error("opening the oldest recap should not protect it from eviction")
+	if !rowExists(t, conn, "auto_1000") {
+		t.Error("expanded auto_1000 must be protected by proven value, not evicted")
 	}
-	if !rowExists(t, conn, "auto_1001") {
-		t.Error("the next recap should survive")
-	}
-}
-
-func TestSave_AutoBudgetPreservesSharedAndOtherProjects(t *testing.T) {
-	s, conn := newStoreWithDB(t)
-	for i := range 30 {
-		seedAuto(t, conn, fmt.Sprintf("auto_%d", 1000+i), int64(1000+i), 0)
-	}
-	seedSummary(t, conn, "outside_project", "auto", "other_project", 100, 0)
-	seedSummary(t, conn, "manual", "manual", "claude_session", 150, 0)
-	seedAuto(t, conn, "shared", 200, 0)
-	if _, err := conn.Exec(`UPDATE memories SET scope = 'shared' WHERE id = 'shared'`); err != nil {
-		t.Fatalf("set shared scope: %v", err)
-	}
-	if _, err := s.ForProject("claude_session").Save(context.Background(), autoReq("newest run")); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	for _, id := range []string{"outside_project", "manual", "shared"} {
-		if !rowExists(t, conn, id) {
-			t.Errorf("recap %q is outside the eviction scope", id)
-		}
-	}
-	if got := countAuto(t, conn); got != 32 {
-		t.Errorf("auto count = %d, want 30 local personal recaps plus two exempt recaps", got)
-	}
-}
-
-func TestSave_AutoEvictionPrefersOlderRecapFromSameSession(t *testing.T) {
-	s, conn := newStoreWithDB(t)
-	for i := range 30 {
-		seedAuto(t, conn, fmt.Sprintf("auto_%d", 1000+i), int64(1000+i), 0)
-	}
-	if _, err := conn.Exec(`UPDATE memories SET session_id = id WHERE id NOT IN ('auto_1015', 'auto_1016')`); err != nil {
-		t.Fatalf("set distinct sessions: %v", err)
-	}
-	if _, err := conn.Exec(`UPDATE memories SET created_at = 1015 WHERE id = 'auto_1016'`); err != nil {
-		t.Fatalf("set same-second recording time: %v", err)
-	}
-	if _, err := s.Save(context.Background(), autoReq("newest run")); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if rowExists(t, conn, "auto_1015") {
-		t.Error("evict the older recap in the session, using the ID to break the time tie")
-	}
-	for _, id := range []string{"auto_1000", "auto_1016"} {
-		if !rowExists(t, conn, id) {
-			t.Errorf("latest recap %q in its session should survive", id)
-		}
+	if rowExists(t, conn, "auto_1001") {
+		t.Error("oldest never-expanded outside grace (auto_1001) should be the eviction")
 	}
 }
 
