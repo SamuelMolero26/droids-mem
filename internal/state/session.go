@@ -284,7 +284,7 @@ func ReadFiles(ccID string) ([]string, error) {
 // ClearSession removes all sentinel files for a CC session. Missing files are
 // not an error (idempotent — flush and recovery both call it).
 func ClearSession(ccID string) error {
-	for _, ext := range []string{stagedExt, countExt, injectedExt, filesExt} {
+	for _, ext := range []string{stagedExt, countExt, injectedExt, filesExt, codexCheckpointExt} {
 		path, err := sessionPath(ccID, ext)
 		if err != nil {
 			return err

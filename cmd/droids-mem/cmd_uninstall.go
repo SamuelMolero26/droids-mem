@@ -17,11 +17,6 @@ import (
 	"github.com/samuelmolero26/droids-mem/internal/state"
 )
 
-// sessionHookMarker identifies a droids-mem hook entry by the subcommand it
-// runs. We match on this substring, not the full `<self> session hook` string,
-// so a moved/reinstalled binary still uninstalls cleanly (ADR-0024 §5).
-const sessionHookMarker = "session hook"
-
 // newUninstallCmd is the reverse of install (issue #27): it strips only the
 // wiring droids-mem added, leaving each host's file as if untouched. Default
 // never deletes the memory corpus — that's the opt-in --purge (ADR-0024 §6).
@@ -41,11 +36,11 @@ func newUninstallCmd() *cobra.Command {
 			"--purge additionally deletes the state dir (~/.droids-mem/: mem.db,\n" +
 			"token, mcp.pid) — the destructive clean-slate. Implies --all's teardown.\n\n" +
 			"--host codex|opencode removes the stdio MCP registration from that\n" +
-			"host's config instead. Idempotent; --all/--purge not supported there.",
+			"host's config instead, and the session hooks from Codex. Idempotent; --all/--purge not supported there.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if host != "claude" {
 				if all || purge {
-					writeError("usage", "--all/--purge are Claude-only; --host "+host+" just removes the stdio MCP registration", false)
+					writeError("usage", "--all/--purge are Claude-only; run uninstall --host "+host+" without them", false)
 					exitWith(ExitUsage)
 				}
 				return uninstallHost(host, project)
@@ -104,90 +99,8 @@ func newUninstallCmd() *cobra.Command {
 	return cmd
 }
 
-// removeHooksFrom drops every hook entry that runs `session hook` from
-// settings.json, pruning event arrays and the hooks object once empty so no
-// residue is left. Returns the events touched. A missing file, a file with no
-// hooks object, or one holding none of ours is a no-op (left untouched).
 func removeHooksFrom(path string) ([]string, error) {
-	b, err := os.ReadFile(path) // #nosec G304 -- settings.json location, not user input
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	settings := map[string]any{}
-	if err := json.Unmarshal(b, &settings); err != nil {
-		return nil, fmt.Errorf("parse %s: %w", path, err)
-	}
-	hooks, _ := settings["hooks"].(map[string]any)
-	if hooks == nil {
-		return nil, nil
-	}
-
-	removed := []string{}
-	for _, e := range claudeHookEvents {
-		entries, _ := hooks[e.name].([]any)
-		if len(entries) == 0 {
-			continue
-		}
-		kept := make([]any, 0, len(entries))
-		for _, entry := range entries {
-			if entryHasSessionHook(entry) {
-				continue
-			}
-			kept = append(kept, entry)
-		}
-		if len(kept) == len(entries) {
-			continue // nothing of ours in this event
-		}
-		removed = append(removed, e.name)
-		if len(kept) == 0 {
-			delete(hooks, e.name)
-		} else {
-			hooks[e.name] = kept
-		}
-	}
-	if len(removed) == 0 {
-		return nil, nil // nothing ours present — don't rewrite the file
-	}
-	if len(hooks) == 0 {
-		delete(settings, "hooks")
-	} else {
-		settings["hooks"] = hooks
-	}
-
-	out, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal settings: %w", err)
-	}
-	if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
-		return nil, fmt.Errorf("write %s: %w", path, err)
-	}
-	return removed, nil
-}
-
-// entryHasSessionHook reports whether a hooks entry runs the session-hook
-// command (matched by the sessionHookMarker substring).
-func entryHasSessionHook(entry any) bool {
-	em, ok := entry.(map[string]any)
-	if !ok {
-		return false
-	}
-	inner, ok := em["hooks"].([]any)
-	if !ok {
-		return false
-	}
-	for _, h := range inner {
-		hm, ok := h.(map[string]any)
-		if !ok {
-			continue
-		}
-		if cmd, _ := hm["command"].(string); strings.Contains(cmd, sessionHookMarker) {
-			return true
-		}
-	}
-	return false
+	return editHookSettings(path, "")
 }
 
 // unregisterClaudeMCPStatus reverses `claude mcp add` at user scope. Only the
@@ -349,59 +262,36 @@ func uninstallHost(host string, project bool) error {
 	return nil
 }
 
-// uninstallCodex removes the [mcp_servers.droids-mem] table from config.toml
-// by a marker→boundary scan (the table embeds the binary path, so an exact
-// match would miss after a binary move; ADR-0024 §5).
+// uninstallCodex removes the managed MCP server and session hooks.
 func uninstallCodex() (map[string]any, error) {
-	home, err := os.UserHomeDir()
+	dir, err := codexHome()
 	if err != nil {
-		return nil, fmt.Errorf("resolve home dir: %w", err)
+		return nil, err
 	}
-	path := filepath.Join(home, ".codex", "config.toml")
-	res := map[string]any{"host": "codex", "config": path, "status": "already_absent"}
-	b, err := os.ReadFile(path) // #nosec G304 -- fixed config location, not user input
+	path := filepath.Join(dir, "config.toml")
+	existing, err := readCodexConfig(path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return res, nil
+		return nil, err
+	}
+	next, found, err := editCodexConfig(existing, "")
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	removed, err := removeHooksFrom(filepath.Join(dir, "hooks.json"))
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]any{"host": "codex", "config": path, "events_removed": removed, "status": "already_absent"}
+	if len(removed) > 0 {
+		res["status"] = "uninstalled"
+	}
+	if found {
+		if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+			return nil, fmt.Errorf("write %s: %w", path, err)
 		}
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		res["status"] = "uninstalled"
 	}
-	next, removed := stripTOMLTable(string(b), codexMCPMarker)
-	if !removed {
-		return res, nil
-	}
-	// #nosec G703 -- path is a fixed config location, not user input
-	if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
-		return nil, fmt.Errorf("write %s: %w", path, err)
-	}
-	res["status"] = "uninstalled"
 	return res, nil
-}
-
-// stripTOMLTable removes the table headed by marker (a full-line `[table]`)
-// through the line before the next top-level `[` header or EOF. Line-based,
-// no TOML dependency — top-level tables are order-independent so this is safe.
-func stripTOMLTable(content, marker string) (string, bool) {
-	lines := strings.Split(content, "\n")
-	start := -1
-	for i, ln := range lines {
-		if strings.TrimSpace(ln) == marker {
-			start = i
-			break
-		}
-	}
-	if start == -1 {
-		return content, false
-	}
-	end := len(lines)
-	for i := start + 1; i < len(lines); i++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[i]), "[") {
-			end = i
-			break
-		}
-	}
-	kept := append(lines[:start:start], lines[end:]...)
-	return strings.Join(kept, "\n"), true
 }
 
 // uninstallOpencode deletes the mcp["droids-mem"] key from opencode.json,

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -61,15 +62,19 @@ func newInstallCmd() *cobra.Command {
 			"Default target is the user settings (~/.claude/settings.json); use\n" +
 			"--project to target ./.claude/settings.json instead. Idempotent and\n" +
 			"non-destructive — existing settings and hooks are preserved.\n\n" +
-			"--all performs the full bootstrap in one shot: hooks + register the\n" +
+			"--all finds the supported agent tools on this machine (Claude Code, codex,\n" +
+			"opencode) and sets up each one. For Claude Code that is hooks + register the\n" +
 			"server with the Claude Code CLI (user scope, stdio transport: Claude\n" +
 			"spawns it per session, so there is no daemon and no token) + append\n" +
-			"the compose-guidance block to CLAUDE.md, then register every detected\n" +
-			"codex/opencode install too. Each step is idempotent.\n\n" +
+			"the compose-guidance block to CLAUDE.md. Each step is idempotent. Prints a\n" +
+			"short summary in a terminal, and JSON when piped.\n\n" +
 			"--host codex|opencode registers droids-mem as a stdio MCP server in\n" +
-			"that host's config instead (codex: ~/.codex/config.toml; opencode:\n" +
+			"that host's config instead (Codex: config.toml under CODEX_HOME or ~/.codex; OpenCode:\n" +
 			"~/.config/opencode/opencode.json) and, with --project, appends the\n" +
-			"code-graph guidance to ./AGENTS.md. Idempotent; --all not supported.\n\n" +
+			"code-graph guidance to ./AGENTS.md. Codex also gets the session hooks\n" +
+			"in its hooks.json; trust them with /hooks. Its droids-mem tools are\n" +
+			"approved to run without asking, unless you set a mode. Idempotent;\n" +
+			"--all not supported.\n\n" +
 			"--all also appends the code-graph guidance to CLAUDE.md.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			self, err := os.Executable()
@@ -79,15 +84,25 @@ func newInstallCmd() *cobra.Command {
 			}
 			if host != "claude" {
 				if all {
-					writeError("usage", "--all is Claude-only; --host "+host+" just registers the stdio MCP server", false)
+					writeError("usage", "--all is Claude-only; run install --host "+host+" without it", false)
 					exitWith(ExitUsage)
 				}
 				return installHost(host, self, printOnly, project)
 			}
-			hookCmd := self + " session hook"
+			hookCmd := sessionHookCommand(self)
 
 			if printOnly {
 				writeJSON(buildHooksBlock(hookCmd)) // {"hooks":{...}}
+				return nil
+			}
+
+			if all {
+				result, outcomes := installAll(self, hookCmd, project)
+				if stdoutIsTerminal() {
+					writeString(installSummary(outcomes))
+				} else {
+					writeJSON(result)
+				}
 				return nil
 			}
 
@@ -101,80 +116,40 @@ func newInstallCmd() *cobra.Command {
 				writeError("install_failed", err.Error(), true)
 				exitWith(ExitError)
 			}
-			result := map[string]any{
+			writeJSON(map[string]any{
 				"status":       "installed",
 				"settings":     settingsPath,
 				"events_added": added,
 				"command":      hookCmd,
-			}
-
-			if !all {
-				result["next_step"] = "run `droids-mem install --all` for the full bootstrap (appends the embedded CLAUDE.md snippet; no repo checkout needed)"
-				writeJSON(result)
-				return nil
-			}
-
-			// --all: best-effort per step — report each outcome instead of
-			// aborting the whole bootstrap on the first failure.
-			result["mcp_registration"] = stepStatus(registerClaudeMCP(self))
-			mdPath, appended, err := appendClaudeSnippet(project)
-			switch {
-			case err != nil:
-				result["claude_md"] = "error: " + err.Error()
-			case appended:
-				result["claude_md"] = "appended: " + mdPath
-			default:
-				result["claude_md"] = "already_present: " + mdPath
-			}
-			// The block tells the agent to call graph tools; without a
-			// registered server they do not exist.
-			claudeOK := err == nil && result["mcp_registration"] == "ok"
-			if claudeOK {
-				result["graph_block"] = graphBlockStatus(mdPath)
-			} else if err == nil {
-				result["graph_block"] = "skipped: MCP server not registered"
-			}
-			hostsOK := installOtherHosts(self, result)
-			if project {
-				// One AGENTS.md block and one index for the whole run, however
-				// many hosts registered.
-				if hostsOK {
-					result["agents_md"] = graphBlockStatus("AGENTS.md")
-				}
-				if claudeOK || hostsOK {
-					result["graph_index"] = startGraphIndex(self)
-				}
-			}
-			writeJSON(result)
+				"next_step":    "run `droids-mem install --all` for the full bootstrap (appends the embedded CLAUDE.md snippet; no repo checkout needed)",
+			})
 			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&project, "project", false, "Install into ./.claude/settings.json instead of the user settings")
 	cmd.Flags().BoolVar(&printOnly, "print", false, "Print the hooks block + MCP config instead of writing files")
-	cmd.Flags().BoolVar(&all, "all", false, "Full bootstrap: hooks + claude mcp add (stdio) + CLAUDE.md snippet + detected codex/opencode")
+	cmd.Flags().BoolVar(&all, "all", false, "Find the supported agent tools on this machine and set up each one")
 	cmd.Flags().StringVar(&host, "host", "claude", "Target host: claude, codex, or opencode")
 	return cmd
 }
 
-// codexMCPBlock renders the config.toml table registering the stdio bridge.
-func codexMCPBlock(self string) string {
-	return fmt.Sprintf("[mcp_servers.droids-mem]\ncommand = %q\nargs = [\"serve\", \"--stdio\"]\n", self)
-}
-
-// codexMCPMarker detects a prior install (idempotency).
-const codexMCPMarker = "[mcp_servers.droids-mem]"
-
 // installHost registers droids-mem as a stdio MCP server in a non-Claude
 // host's config (ADR-0019). Per-host difference is data — a config snippet +
-// a target path — not logic; the stdio instructions string carries the
-// self-save summary protocol, so no hook wiring is required for parity.
+// a target path — not logic. The stdio instructions string carries the self-save
+// summary protocol for hosts without hooks.
 func installHost(host, self string, printOnly, project bool) error {
 	var res map[string]any
 	var err error
 	switch host {
 	case "codex":
 		if printOnly {
-			fmt.Println(codexMCPBlock(self))
+			dir, err := codexHome()
+			if err != nil {
+				return err
+			}
+			fmt.Printf("# %s\n%s\n# %s\n",
+				filepath.Join(dir, "config.toml"), codexMCPBlock(self), filepath.Join(dir, "hooks.json"))
+			writeJSON(buildHooksBlock(sessionHookCommand(self)))
 			return nil
 		}
 		res, err = installCodex(self)
@@ -203,43 +178,48 @@ func installHost(host, self string, printOnly, project bool) error {
 	return nil
 }
 
-// installCodex appends the [mcp_servers.droids-mem] table to
-// ~/.codex/config.toml. Append-if-absent keeps us dependency-free: TOML
-// tables are order-independent at top level, and the marker check makes
-// re-runs no-ops. We never rewrite the user's existing config.
+// installCodex wires both user config files under the effective Codex home.
 func installCodex(self string) (map[string]any, error) {
+	dir, err := codexHome()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "config.toml")
+	hooksPath := filepath.Join(dir, "hooks.json")
+	existing, err := readCodexConfig(path)
+	if err != nil {
+		return nil, err
+	}
+	next, updated, err := editCodexConfig(existing, self)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	added, err := mergeHooksInto(hooksPath, sessionHookCommand(self))
+	if err != nil {
+		return nil, err
+	}
+	res := map[string]any{"host": "codex", "config": path, "hooks": hooksPath,
+		"events_added": added, "status": "already_installed",
+		// Said every time: only Codex knows whether the user has trusted them.
+		"next_step": "if you have not trusted its hooks yet, open Codex and run /hooks; they are skipped until then"}
+	if len(added) > 0 {
+		res["status"] = "installed"
+	}
+	if updated {
+		if err := os.WriteFile(path, []byte(next), 0o600); err != nil {
+			return nil, fmt.Errorf("write %s: %w", path, err)
+		}
+		res["status"] = "installed"
+	}
+	return res, nil
+}
+
+func opencodeHome() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, fmt.Errorf("resolve home dir: %w", err)
+		return "", fmt.Errorf("resolve home dir: %w", err)
 	}
-	path := filepath.Join(home, ".codex", "config.toml")
-	res := map[string]any{"host": "codex", "config": path}
-	existing, err := os.ReadFile(path) // #nosec G304 -- fixed config location, not user input
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-	if strings.Contains(string(existing), codexMCPMarker) {
-		res["status"] = "already_installed"
-		return res, nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, fmt.Errorf("create dir: %w", err)
-	}
-	out := codexMCPBlock(self)
-	if n := len(existing); n > 0 {
-		sep := "\n"
-		if existing[n-1] != '\n' {
-			sep = "\n\n"
-		}
-		out = string(existing) + sep + out
-	}
-
-	// #nosec G703 -- path is a fixed config location, not user input
-	if err := os.WriteFile(path, []byte(out), 0o600); err != nil {
-		return nil, fmt.Errorf("write %s: %w", path, err)
-	}
-	res["status"] = "installed"
-	return res, nil
+	return filepath.Join(home, ".config", "opencode"), nil
 }
 
 func opencodeEntry(self string) map[string]any {
@@ -254,11 +234,11 @@ func opencodeEntry(self string) map[string]any {
 // config (~/.config/opencode/opencode.json) under the "mcp" key. Same
 // read-merge-write pattern as the Claude settings.json merge.
 func installOpencode(self string) (map[string]any, error) {
-	home, err := os.UserHomeDir()
+	dir, err := opencodeHome()
 	if err != nil {
-		return nil, fmt.Errorf("resolve home dir: %w", err)
+		return nil, err
 	}
-	path := filepath.Join(home, ".config", "opencode", "opencode.json")
+	path := filepath.Join(dir, "opencode.json")
 	res := map[string]any{"host": "opencode", "config": path}
 	config := map[string]any{}
 	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- fixed config location, not user input
@@ -357,41 +337,174 @@ func graphBlockStatus(path string) string {
 	}
 }
 
-// otherHosts are the non-Claude hosts --all fans out to; the config dir's
-// presence under $HOME is what marks a host as installed.
+// hostOutcome is what install --all did for one agent tool.
+type hostOutcome struct {
+	name  string
+	found bool
+	err   error
+	next  string // what the user may still have to do
+}
+
+// installAll sets up every supported agent tool on this machine. Each tool and
+// each step stands alone: a failure is reported, and the rest still runs.
+func installAll(self, hookCmd string, project bool) (map[string]any, []hostOutcome) {
+	result := map[string]any{}
+	claude := hostOutcome{name: "Claude Code", found: hostDetected("claude", claudeHome)}
+	if claude.found {
+		claude.err = installClaude(self, hookCmd, project, result)
+	} else {
+		result["claude"] = "skipped: claude not detected"
+	}
+	others := installOtherHosts(self, result)
+	if project {
+		// One AGENTS.md block and one index for the whole run, however many
+		// hosts registered.
+		hostsOK := slices.ContainsFunc(others, func(o hostOutcome) bool { return o.found && o.err == nil })
+		if hostsOK {
+			result["agents_md"] = graphBlockStatus("AGENTS.md")
+		}
+		if hostsOK || result["mcp_registration"] == "ok" {
+			result["graph_index"] = startGraphIndex(self)
+		}
+	}
+	outcomes := append([]hostOutcome{claude}, others...)
+	result["status"] = "nothing_found"
+	for _, o := range outcomes {
+		if o.err != nil {
+			result["status"] = "incomplete"
+			break
+		}
+		if o.found {
+			result["status"] = "installed"
+		}
+	}
+	return result, outcomes
+}
+
+// installClaude wires the hooks, the MCP registration and the CLAUDE.md blocks.
+func installClaude(self, hookCmd string, project bool, result map[string]any) error {
+	settingsPath, hooksErr := claudeSettingsPath(project)
+	if hooksErr == nil {
+		var added []string
+		added, hooksErr = mergeHooksInto(settingsPath, hookCmd)
+		result["events_added"] = added
+	}
+	result["settings"] = settingsPath
+	result["command"] = hookCmd
+	if hooksErr != nil {
+		result["settings"] = "error: " + hooksErr.Error()
+	}
+	mcpErr := registerClaudeMCP(self)
+	result["mcp_registration"] = stepStatus(mcpErr)
+	mdPath, appended, mdErr := appendClaudeSnippet(project)
+	switch {
+	case mdErr != nil:
+		result["claude_md"] = "error: " + mdErr.Error()
+	case appended:
+		result["claude_md"] = "appended: " + mdPath
+	default:
+		result["claude_md"] = "already_present: " + mdPath
+	}
+	// The block tells the agent to call graph tools; without a registered
+	// server they do not exist.
+	if mdErr == nil {
+		if mcpErr == nil {
+			result["graph_block"] = graphBlockStatus(mdPath)
+		} else {
+			result["graph_block"] = "skipped: MCP server not registered"
+		}
+	}
+	return errors.Join(hooksErr, mcpErr, mdErr)
+}
+
+// installSummary is the result of install --all for a person at a terminal.
+func installSummary(outcomes []hostOutcome) string {
+	var lines strings.Builder
+	found, ready := 0, 0
+	for _, o := range outcomes {
+		mark, text := "✓", "ready"
+		switch {
+		case !o.found:
+			mark, text = "-", "not found"
+		case o.err != nil:
+			mark, text = "✗", strings.ReplaceAll(o.err.Error(), "\n", "; ")
+		case o.next != "":
+			text = "ready; " + o.next
+		}
+		if o.found {
+			found++
+		}
+		if mark == "✓" {
+			ready++
+		}
+		fmt.Fprintf(&lines, "  %s %-12s %s\n", mark, o.name, text)
+	}
+	if found == 0 {
+		return "No supported agent tool found. Install Claude Code, Codex or OpenCode, then run this again."
+	}
+	summary := fmt.Sprintf("droids-mem is set up in %d of %d agent tools found.\n\n%s", ready, found, lines.String())
+	if ready > 0 {
+		summary += "\nRestart open sessions to start using it."
+	}
+	return strings.TrimSuffix(summary, "\n")
+}
+
+func stdoutIsTerminal() bool {
+	info, err := os.Stdout.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// hostDetected finds a tool by its program or by its settings. The program may
+// never have run, and an editor extension has settings but no program.
+func hostDetected(program string, home func() (string, error)) bool {
+	if _, err := exec.LookPath(program); err == nil {
+		return true
+	}
+	dir, err := home()
+	if err != nil {
+		return false
+	}
+	_, err = os.Stat(dir)
+	return err == nil
+}
+
+func claudeHome() (string, error) {
+	path, err := claudeSettingsPath(false)
+	return filepath.Dir(path), err
+}
+
+// otherHosts are the non-Claude hosts --all fans out to. Name is also the
+// program that starts the host.
 var otherHosts = []struct {
 	name      string
-	dir       []string
+	label     string
+	dir       func() (string, error)
 	install   func(self string) (map[string]any, error)
 	uninstall func() (map[string]any, error)
 }{
-	{"codex", []string{".codex"}, installCodex, uninstallCodex},
-	{"opencode", []string{".config", "opencode"}, installOpencode, uninstallOpencode},
+	{"codex", "Codex", codexHome, installCodex, uninstallCodex},
+	{"opencode", "OpenCode", opencodeHome, installOpencode, uninstallOpencode},
 }
 
-// installOtherHosts registers every detected host, recording each outcome
-// under its name; absent hosts are skipped so --all never creates a config dir
-// for software the user lacks. Reports whether any host is now registered.
-func installOtherHosts(self string, result map[string]any) (registered bool) {
-	home, err := os.UserHomeDir()
+// installOtherHosts registers every detected host and records each outcome under
+// its name. Absent hosts are skipped, so --all never creates a config dir for
+// software the user lacks.
+func installOtherHosts(self string, result map[string]any) []hostOutcome {
+	outcomes := make([]hostOutcome, 0, len(otherHosts)+1)
 	for _, h := range otherHosts {
-		if err != nil {
-			result[h.name] = "error: " + err.Error()
-			continue
-		}
-		if _, statErr := os.Stat(filepath.Join(append([]string{home}, h.dir...)...)); statErr != nil {
+		outcome := hostOutcome{name: h.label, found: hostDetected(h.name, h.dir)}
+		if !outcome.found {
 			result[h.name] = "skipped: " + h.name + " not detected"
-			continue
-		}
-		res, err := h.install(self)
-		if err != nil {
+		} else if res, err := h.install(self); err != nil {
+			outcome.err = err
 			result[h.name] = "error: " + err.Error()
-			continue
+		} else {
+			outcome.next, _ = res["next_step"].(string)
+			result[h.name] = res
 		}
-		result[h.name] = res
-		registered = true
+		outcomes = append(outcomes, outcome)
 	}
-	return registered
+	return outcomes
 }
 
 // startGraphIndex warms the graph for the current directory in a detached
@@ -483,94 +596,6 @@ func newHookEntry(matcher, hookCmd string) map[string]any {
 	return entry
 }
 
-// mergeHooksInto reads (or creates) settings.json, canonicalizes the session-hook
-// entries, and writes it back. Returns the events touched. Idempotent: an event
-// already holding exactly one current entry is left untouched. Any other
-// session-hook registration — a stale binary path (e.g. a temp build that ran
-// install), a drifted matcher from an older release, or a duplicate — is
-// replaced, not stacked: two live registrations double-fire every hook and
-// double-count the intake gate, halving the effective Stop threshold.
 func mergeHooksInto(path, hookCmd string) ([]string, error) {
-	settings := map[string]any{}
-	if b, err := os.ReadFile(path); err == nil { // #nosec G304 -- path is the settings.json location, not user input
-		if err := json.Unmarshal(b, &settings); err != nil {
-			return nil, fmt.Errorf("parse %s: %w", path, err)
-		}
-	} else if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read %s: %w", path, err)
-	}
-
-	hooks, _ := settings["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-
-	added := []string{}
-	for _, e := range claudeHookEvents {
-		entries, _ := hooks[e.name].([]any)
-		kept := make([]any, 0, len(entries)+1)
-		canonical := false
-		changed := false
-		for _, entry := range entries {
-			if !entryHasSessionHook(entry) {
-				kept = append(kept, entry)
-				continue
-			}
-			em, _ := entry.(map[string]any)
-			matcher, _ := em["matcher"].(string)
-			if !canonical && matcher == e.matcher && hookEntryExists([]any{entry}, hookCmd) {
-				canonical = true
-				kept = append(kept, entry)
-				continue
-			}
-			changed = true // stale path, drifted matcher, or duplicate — dropped
-		}
-		if !canonical {
-			kept = append(kept, newHookEntry(e.matcher, hookCmd))
-			changed = true
-		}
-		if !changed {
-			continue
-		}
-		hooks[e.name] = kept
-		added = append(added, e.name)
-	}
-	settings["hooks"] = hooks
-
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return nil, fmt.Errorf("create settings dir: %w", err)
-	}
-	out, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal settings: %w", err)
-	}
-	if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
-		return nil, fmt.Errorf("write %s: %w", path, err)
-	}
-	return added, nil
-}
-
-// hookEntryExists reports whether any entry already registers hookCmd, so a
-// re-run does not duplicate it.
-func hookEntryExists(entries []any, hookCmd string) bool {
-	for _, e := range entries {
-		em, ok := e.(map[string]any)
-		if !ok {
-			continue
-		}
-		inner, ok := em["hooks"].([]any)
-		if !ok {
-			continue
-		}
-		for _, h := range inner {
-			hm, ok := h.(map[string]any)
-			if !ok {
-				continue
-			}
-			if cmdStr, _ := hm["command"].(string); cmdStr == hookCmd {
-				return true
-			}
-		}
-	}
-	return false
+	return editHookSettings(path, hookCmd)
 }

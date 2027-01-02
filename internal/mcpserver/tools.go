@@ -147,6 +147,7 @@ type searchArgs struct {
 
 func searchToolDef() mcp.Tool {
 	return mcp.NewTool("mem_search",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Search lessons mid-run, on a topic shift or a gap. Returns previews; mem_get an id for the body. Verify lessons with a high age_days."),
 		mcp.WithString("query", mcp.Required(),
 			mcp.Description("Search phrase.")),
@@ -196,6 +197,7 @@ type contextArgs struct {
 
 func contextToolDef() mcp.Tool {
 	return mcp.NewTool("mem_context",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Call first, with a short task query. Returns lessons and a session_id for mem_save. mem_get expands stubs."),
 		mcp.WithString("task_type", mcp.Required(),
 			mcp.Description("Project slug: the repo name.")),
@@ -241,6 +243,7 @@ type getArgs struct {
 
 func getToolDef() mcp.Tool {
 	return mcp.NewTool("mem_get",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("Fetch one lesson in full."),
 		mcp.WithString("id", mcp.Required(),
 			mcp.Description("Memory id.")),
@@ -249,7 +252,7 @@ func getToolDef() mcp.Tool {
 
 func getHandler(st *store.Store) func(context.Context, mcp.CallToolRequest, getArgs) (*mcp.CallToolResult, error) {
 	return func(ctx context.Context, _ mcp.CallToolRequest, a getArgs) (*mcp.CallToolResult, error) {
-		m, err := st.Get(ctx, a.ID)
+		m, err := st.GetReadOnly(ctx, a.ID)
 		if err != nil {
 			return toolErr(err), nil
 		}
@@ -286,6 +289,7 @@ type corpusResponse struct {
 
 func corpusToolDef() mcp.Tool {
 	return mcp.NewTool("mem_corpus",
+		mcp.WithReadOnlyHintAnnotation(true),
 		mcp.WithDescription("List this project's recent sessions; mem_get an id to read one. mem_context already returns the latest."),
 		mcp.WithInteger("limit",
 			mcp.Description("Default 5, max 20."),

@@ -64,13 +64,13 @@ const (
 // the first 2048 chars, and Codex relies on the first 512 standing alone. So
 // the numbered core loop comes first and fits in 512, and the whole text fits
 // in 2048 — a rule past the cut never reaches the model on any Claude Code
-// surface. One text for every transport: the summary rule tells a hooked host
-// that staging counts, and dedupe absorbs a redundant save.
+// surface. One text for every transport: agents follow a recap hook when it
+// runs and otherwise save a summary directly.
 const serverInstructions = `droids-mem is your memory and code graph. Use it unprompted:
 1. Task start: mem_context, task_type = bound project (usually repo name), query = short task. Topic shift: mem_search.
 2. Go/Python/TS/JS/Swift code: graph_package to orient, graph_symbol for source + callers/callees, before grep or reading files. Before editing a function: graph_symbol direction=up depth=3; cite transitive_callers.
 3. Learned something reusable: mem_save it.
-4. Run ends: mem_save ONE session_summary (what happened, learned, next). A host hook asking you to stage one counts.
+4. Run ends: follow a recap hook, or mem_save ONE session_summary (what happened, learned, next).
 
 MEMORY: reuse the same task_type every session; mem_context without a query shows only recent lessons. Results are previews: mem_get an id for the full body. all_projects=true searches every repo; mem_corpus lists this project's past sessions. Kinds: error_resolution (problem + fix), task_pattern (repeatable approach), user_rule (user correction or preference). Re-saving is deduped. Reuse the first call's session_id.
 

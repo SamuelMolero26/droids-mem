@@ -33,6 +33,8 @@ type hookInput struct {
 	// hook blocked it. Blocking again while it's set loops until the host's cap
 	// force-ends the turn, so the Stop case must stand down.
 	StopHookActive bool `json:"stop_hook_active"`
+	// TurnID is only sent by Codex.
+	TurnID string `json:"turn_id"`
 }
 
 type hookOutput struct {
@@ -72,7 +74,7 @@ func hookFilePath(in hookInput) string {
 	return in.ToolInput.NotebookPath
 }
 
-// newSessionHookCmd is the native Claude Code hook entry point: one command,
+// newSessionHookCmd is the native hook entry point for Claude Code and Codex: one command,
 // driven by the hook JSON on stdin, dispatched on hook_event_name. Replaces the
 // jq shell glue — no external dependency, fully testable. `settings.json` points
 // every hook event at `droids-mem session hook`.
@@ -82,7 +84,7 @@ func hookFilePath(in hookInput) string {
 func newSessionHookCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "hook [event]",
-		Short: "Claude Code hook entry point (reads hook JSON on stdin; dispatches by event)",
+		Short: "Claude Code and Codex hook entry point (reads hook JSON on stdin; dispatches by event)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			raw, _ := io.ReadAll(cmd.InOrStdin())
@@ -96,6 +98,10 @@ func newSessionHookCmd(a *app) *cobra.Command {
 
 			switch normalizeEvent(event) {
 			case "posttooluse":
+				if in.TurnID != "" && in.ToolName == "apply_patch" {
+					_ = state.CountCodexChange(in.SessionID)
+					return nil
+				}
 				if in.SessionID != "" && meaningfulTools[in.ToolName] {
 					_, _ = state.IncrementChange(in.SessionID)
 				}
@@ -105,8 +111,13 @@ func newSessionHookCmd(a *app) *cobra.Command {
 					}
 				}
 			case "stop":
-				if in.SessionID != "" && !in.StopHookActive && sessionNeedsStage(in.SessionID) {
-					emitStopBlock(in.SessionID)
+				if in.SessionID == "" || in.StopHookActive {
+					return nil
+				}
+				if in.TurnID != "" {
+					requestCodexCheckpoint(cmd.Context(), a, in)
+				} else if sessionNeedsStage(in.SessionID) {
+					emitStopBlock(stageReason(in.SessionID))
 				}
 			case "sessionend":
 				if in.SessionID != "" {
@@ -225,14 +236,32 @@ func normalizeEvent(e string) string {
 	return e
 }
 
-// emitStopBlock prints the Claude Code Stop-hook block decision, re-prompting the
-// model to compose + stage its progress (ADR-0016 pt 2 checkpoint enforcement).
-func emitStopBlock(ccID string) {
-	reason := fmt.Sprintf("Before stopping, record session progress: compose a concise summary "+
+func requestCodexCheckpoint(ctx context.Context, a *app, in hookInput) {
+	if !filepath.IsAbs(in.CWD) || !state.CodexCheckpointDue(in.SessionID) {
+		return
+	}
+	s, err := a.store()
+	if err != nil {
+		return
+	}
+	project := workspaceProject(ctx, s, in.CWD)
+	if requested, _ := state.RequestCodexCheckpoint(in.SessionID, in.TurnID, project); requested {
+		emitStopBlock(fmt.Sprintf("Before stopping, call mem_checkpoint with session_id=%q and turn_id=%q. "+
+			"Give a title, what changed, and what to remember (learned), or set decline=true.", in.SessionID, in.TurnID))
+	}
+}
+
+func stageReason(ccID string) string {
+	return fmt.Sprintf("Before stopping, record session progress: compose a concise summary "+
 		"(title, what happened, what to remember next time) and stage it with "+
 		"`droids-mem session stage --session %s --title ... --what ... --learned ...`. "+
 		"If nothing this session is worth recalling, run "+
 		"`droids-mem session decline --session %s` instead.", ccID, ccID)
+}
+
+// emitStopBlock prints the Stop-hook block decision, which Claude Code and Codex
+// share (ADR-0016 pt 2 checkpoint enforcement).
+func emitStopBlock(reason string) {
 	b, err := json.Marshal(struct {
 		Decision string `json:"decision"`
 		Reason   string `json:"reason"`

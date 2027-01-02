@@ -34,19 +34,50 @@ gh attestation verify "$(command -v droids-mem)" --repo SamuelMolero26/droids-me
 
 ## Connect an Agent
 
-For Claude Code, install the lifecycle hooks, user-scoped MCP registration, and
-managed guidance block:
+Set up every supported agent tool on this machine:
 
 ```sh
 droids-mem install --all
 ```
 
-For Codex or OpenCode, register the MCP server with that host:
+It looks for Claude Code, Codex and OpenCode, sets up the ones you have, and tells
+you what it did:
+
+```text
+droids-mem is set up in 2 of 2 agent tools found.
+
+  ✓ Claude Code  ready
+  ✓ Codex        ready; if you have not trusted its hooks yet, open Codex and run /hooks; they are skipped until then
+  - OpenCode     not found
+
+Restart open sessions to start using it.
+```
+
+Run it again after you install another tool. When its output is piped it prints
+JSON. To set up a single tool:
 
 ```sh
 droids-mem install --host codex
 droids-mem install --host opencode
 ```
+
+For Codex, install also adds hooks for prompt recall, code graph guidance, and an
+automatic recap after eight `apply_patch` calls in a bound project. Open Codex
+and trust the hooks once with `/hooks`.
+
+Install also lets Codex run every droids-mem tool without asking, so agents can
+save on their own, `codex exec` included. That covers the tools that replace or
+delete a memory. To be asked before one of them, add this to
+`$CODEX_HOME/config.toml` (default `~/.codex/config.toml`):
+
+```toml
+[mcp_servers.droids-mem.tools.mem_judge]
+approval_mode = "prompt"
+```
+
+To be asked before every tool that writes, set
+`default_tools_approval_mode = "writes"` in `[mcp_servers.droids-mem]`. A
+reinstall keeps your choice.
 
 These integrations use MCP over stdio. The host starts and stops the process, so
 there is no daemon, port, or bearer token to manage.
@@ -114,6 +145,7 @@ CLI and TUI operator commands retain their existing project selection.
 | `mem_get` | Fetch one complete memory by ID |
 | `mem_corpus` | List the project's recent sessions, each opened with `mem_get` |
 | `mem_judge` | Record whether two related lessons agree, conflict, or one replaces the other |
+| `mem_checkpoint` | Save or decline the recap the Codex Stop hook asked for (stdio only) |
 | `graph_symbol` | Return one symbol's source, callers, callees, and blast size |
 | `graph_package` | List exported signatures for a package or directory; use `.` for a bounded repository overview |
 | `graph_build_wait` | Wait for a repository graph to become fresh |

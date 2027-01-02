@@ -36,7 +36,10 @@ func TestStripTOMLTable(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, removed := stripTOMLTable(c.in, codexMCPMarker)
+			got, removed, err := editCodexConfig(c.in, "")
+			if err != nil {
+				t.Fatal(err)
+			}
 			if removed != c.wantRemoved {
 				t.Fatalf("removed = %v, want %v", removed, c.wantRemoved)
 			}
@@ -120,5 +123,27 @@ func TestRemoveGraphBlock_RoundTrip(t *testing.T) {
 	}
 	if status := removeGraphBlockStatus("nope.md"); status != "already_absent" {
 		t.Errorf("missing file = %q, want already_absent", status)
+	}
+}
+
+// Codex stores tool approvals in tables under the server's own. Left behind,
+// they describe a server without a command, and Codex refuses to start.
+func TestStripTOMLTable_RemovesSubtables(t *testing.T) {
+	in := "model = \"m\"\n\n[mcp_servers.droids-mem]\ncommand = \"x\"\n\n[mcp_servers.droids-mem.tools.mem_save]\napproval_mode = \"approve\"\n\n" +
+		"[mcp_servers.droids-mem-web]\ncommand = \"y\"\n\n[mcp_servers.droids-mem.env]\nA = \"1\"\n\n[tui]\ntheme = \"dark\"\n"
+	want := "model = \"m\"\n\n[mcp_servers.droids-mem-web]\ncommand = \"y\"\n\n[tui]\ntheme = \"dark\"\n"
+	if got, ok, err := editCodexConfig(in, ""); err != nil || !ok || got != want {
+		t.Errorf("got %t:\n%s\nwant:\n%s", ok, got, want)
+	}
+}
+
+func TestStripTOMLTable_PreservesUnrelatedMultilineContent(t *testing.T) {
+	pre := "instructions = \"\"\"\n[mcp_servers.droids-mem]\nkeep this line\n\"\"\"\n\n"
+	parent := "[mcp_servers . 'droids-mem'] # generated\ncommand = \"x\"\n"
+	approval := "[mcp_servers.\"droids-mem\".tools.mem_save] # user approval\napproval_mode = \"approve\"\n"
+	other := "[mcp_servers.other]\nargs = [\n  [\"inner\"],\n]\ncommand = \"y\"\n"
+	in := pre + parent + approval + other
+	if got, ok, err := editCodexConfig(in, ""); err != nil || !ok || got != pre+other {
+		t.Errorf("got %t:\n%s\nwant:\n%s", ok, got, pre+other)
 	}
 }

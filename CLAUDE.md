@@ -146,7 +146,7 @@ Session retention: on `session_summary` save, delete oldest if > 5 for that `tas
 
 ## CLI contract
 
-- All output: JSON to stdout. Errors: JSON to stderr.
+- All output: JSON to stdout. Errors: JSON to stderr. `install --all` prints a short summary instead when stdout is a terminal.
 - Exit codes: `0` ok, `1` runtime, `2` usage, `3` not found, `5` conflict/duplicate, `10` dry-run pass.
 - All flags long-form. No short aliases in V1.
 - `--dry-run` on `save` → structured JSON + exit `10`.
@@ -166,7 +166,7 @@ same-name repository is refused until the operator runs `droids-mem bind
 
 ## MCP contract
 
-9 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root).
+9 tools: `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge` (memory) + `graph_symbol`, `graph_package`, `graph_build_wait` (code graph — signatures-first, agent passes `repo` = absolute project root). Stdio adds `mem_checkpoint`, which saves the recap that the Codex Stop hook requested: Codex's sandbox blocks `droids-mem session stage`. It stores an `auto` recap, and a call without a matching request is refused.
 
 - Agents see 8-character memory ids (`store.ShortID`, applied to every tool payload in `toolJSONBounded` and to the prompt hook): a full id costs ~33 tokens, a short one ~13. `mem_get`, `mem_judge` and `supersedes` accept both forms and resolve inside the bound project; an ambiguous one is refused, never guessed. Storage, operator CLI output and `prune` keep full ids.
 - `mem_context` and `mem_search` answer in tables (`store/render.go` over `internal/toon`, shared with the graph): one header per table, all-empty columns dropped, `age_days` instead of a timestamp. The CLI and the other memory tools stay JSON. Tool results are cached once and re-read every turn, so size matters more than count; tool definitions must stay byte-stable, since changing one invalidates the whole cache.

@@ -32,7 +32,7 @@ type Memory struct {
 	// mem_context rows as the agent-facing age signal; the MCP instructions
 	// teach how to read it.
 	AuthoredAt int64 `json:"authored_at"`
-	// Related lists pending and conflicting neighbours; set by Get.
+	// Related lists pending and conflicting neighbours; set by Get and GetReadOnly.
 	Related []Connection `json:"related,omitempty"`
 }
 
@@ -176,7 +176,7 @@ func (s *Store) recent(ctx context.Context, where string, limit int) (*RecentSes
 // GetRow is the pure, non-counting fetch of a single Memory by id. It records
 // NO Expand signal — use it for operator/TUI reads (the Memory inspector) and
 // anywhere an internal lookup must not be mistaken for agent consumption.
-// Agent-facing callers (CLI `get`, MCP `mem_get`) want Get instead.
+// Use Get or GetReadOnly when short IDs and relations are needed.
 func (s *Store) GetRow(ctx context.Context, id string) (*Memory, error) {
 	if s.project != nil && *s.project == "" {
 		return nil, s.checkProject("")
@@ -244,15 +244,18 @@ func (s *Store) Counts(ctx context.Context) (*CountsResponse, error) {
 	return resp, nil
 }
 
-// Get is the agent-facing fetch: GetRow plus a recorded Expand signal (ADR-0013).
-// It is the path behind CLI `get` and MCP `mem_get`. The increment is
-// best-effort telemetry — a hit returns the Memory whether or not the signal
-// could be written (see recordExpansion). Operator/TUI reads must use GetRow so
-// browsing does not pollute the signal.
-//
-// Get re-reads after recording so the response includes the updated expand
-// signal (expand_count and last_expanded_at reflect the just-made increment).
+// Get resolves a memory and records the best-effort Expand signal (ADR-0013),
+// returning its updated counters to CLI callers.
 func (s *Store) Get(ctx context.Context, id string) (*Memory, error) {
+	return s.get(ctx, id, true)
+}
+
+// GetReadOnly resolves a memory and its relations for callers that cannot write.
+func (s *Store) GetReadOnly(ctx context.Context, id string) (*Memory, error) {
+	return s.get(ctx, id, false)
+}
+
+func (s *Store) get(ctx context.Context, id string, countExpansion bool) (*Memory, error) {
 	id, err := s.resolveID(ctx, "id", id)
 	if err != nil {
 		return nil, err
@@ -261,11 +264,12 @@ func (s *Store) Get(ctx context.Context, id string) (*Memory, error) {
 	if err != nil || m == nil {
 		return m, err
 	}
-	s.recordExpansion(ctx, m.ID)
-	// Re-read to include the updated expand signal. Cheap: single-row pk lookup.
-	m, err = s.GetRow(ctx, id)
-	if err != nil || m == nil {
-		return m, err
+	if countExpansion {
+		s.recordExpansion(ctx, m.ID)
+		m, err = s.GetRow(ctx, id)
+		if err != nil || m == nil {
+			return m, err
+		}
 	}
 	m.Related, err = s.connections(ctx, id)
 	return m, err
