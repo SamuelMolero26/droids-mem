@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -183,5 +184,71 @@ func TestSkillRulesBudget(t *testing.T) {
 	id, ticket = begin("Third", "Ask first.")
 	if err := s.JudgeSkillRule(ctx, ref, id, ticket, "applicable", ""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Two rules an operator marked as conflicting must not reach an agent together,
+// whichever was recorded first: the conflict or the approvals.
+func TestSkillRulesConflict(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t).ForProject("go_style")
+	tabs := mustSave(t, s, userRule("Indentation", "Indent with tabs.")).ID
+	spaces := mustSave(t, s, userRule("Whitespace", "Indent with spaces.")).ID
+	other := mustSave(t, s, userRule("Evidence", "Ask first.")).ID
+	check := func(name string, rules, toReview []string) {
+		t.Helper()
+		b, err := s.SkillRules(ctx, skill)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, r := range b.Rules {
+			got = append(got, r.ID)
+		}
+		slices.Sort(rules)
+		slices.Sort(toReview)
+		if !slices.Equal(got, rules) || !slices.Equal(b.NeedsReview, toReview) {
+			t.Errorf("%s: rules %v to review %v", name, got, b.NeedsReview)
+		}
+	}
+	for _, id := range []string{tabs, spaces, other} {
+		review(t, s, id, "applicable")
+	}
+	if _, err := s.Judge(ctx, store.JudgeRequest{ID: tabs, OtherID: spaces, Verdict: "conflicts"}); err != nil {
+		t.Fatal(err)
+	}
+	check("conflict found after approval", []string{other}, []string{tabs, spaces})
+	review(t, s, spaces, "not_applicable")
+	check("one side rejected", []string{tabs, other}, nil)
+	ticket := review(t, s, spaces, "")
+	err := s.JudgeSkillRule(ctx, skill, spaces, ticket, "applicable", "")
+	if ve, ok := errors.AsType[*store.ValidationError](err); !ok || ve.Code != "rule_conflict" {
+		t.Fatalf("approved a conflicting rule: %v", err)
+	}
+	if err := s.JudgeSkillRule(ctx, skill, spaces, ticket, "not_applicable", ""); err != nil {
+		t.Fatalf("a refusal used up the ticket: %v", err)
+	}
+	check("after the refusal", []string{tabs, other}, nil)
+}
+
+// Hundreds of withdrawn approvals must not crowd out the rules that still hold.
+func TestSkillRulesReviewListBounded(t *testing.T) {
+	s, db := newTestStoreWithConn(t)
+	s = s.ForProject("go_style")
+	review(t, s, mustSave(t, s, userRule("Live", "Ask first.")).ID, "applicable")
+	if _, err := db.Exec(`
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<3000)
+		INSERT INTO memories(id,session_id,task_type,kind,title,what,learned,fingerprint,created_at,updated_at)
+		SELECT printf('mem_%026d',i),'s','go_style','user_rule','t','w','l','fp'||i,1,1 FROM n;
+		INSERT INTO skill_rules(task_type,skill,revision,rule_id,verdict)
+		SELECT 'go_style','skills/review/SKILL.md','v1',id,'stale' FROM memories WHERE title='t'`); err != nil {
+		t.Fatal(err)
+	}
+	b, err := s.SkillRules(t.Context(), skill)
+	if err != nil || len(b.Rules) != 1 || b.NeedsReviewTotal != 3000 {
+		t.Fatalf("rules=%d total=%d: %v", len(b.Rules), b.NeedsReviewTotal, err)
+	}
+	if out, err := json.Marshal(b); err != nil || len(out) > 1000 {
+		t.Fatalf("encoded %d bytes: %v", len(out), err)
 	}
 }

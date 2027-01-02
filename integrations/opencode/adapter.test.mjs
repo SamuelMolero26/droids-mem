@@ -40,7 +40,7 @@ async function host(refresh) {
   }
 }
 
-const bundle = (...texts) => ({ rules: texts.map(text => ({ text })), needs_review: [] })
+const bundle = (...texts) => ({ rules: texts.map(text => ({ text })), needs_review: [], needs_review_total: 0 })
 const count = (messages, text) => JSON.stringify(messages).split(text).length - 1
 
 test("rules sit beside an attached skill and never change earlier messages", async () => {
@@ -51,10 +51,12 @@ test("rules sit beside an attached skill and never change earlier messages", asy
   const attached = await h.request()
   assert.deepEqual(attached.slice(0, 1), before)
   assert.equal(attached[1].content.at(-1).text, "Approved rules:\n- Read the evidence.")
+  for (let i = 0; i < 20; i++) h.modelPicks("check")
+  await h.request()
+  assert.deepEqual(h.lookups, [".opencode/skills/check/SKILL.md"], "one lookup per prompt, however often the skill loads")
   await h.prompt()
   assert.deepEqual((await h.request()).slice(0, 2), attached)
-  await h.request()
-  assert.deepEqual(h.lookups, [".opencode/skills/check/SKILL.md"], "one lookup per use, not per model request")
+  assert.equal(h.lookups.length, 2)
   assert.equal(count(h.chat, "evidence"), 0, "nothing is saved in the transcript")
 })
 
@@ -88,6 +90,20 @@ test("a rule already in the chat is not repeated", async () => {
   assert.equal(count(compacted, "Audit rule."), 1)
 })
 
+test("a withdrawn rule leaves the whole chat at the next prompt", async () => {
+  let rules = ["Use tabs.", "Ask first."]
+  const h = await host(() => bundle(...rules))
+  await h.prompt("check")
+  h.modelPicks("check")
+  assert.equal(count(await h.request(), "Use tabs."), 1)
+  rules = ["Use spaces.", "Ask first."]
+  await h.prompt()
+  const messages = await h.request()
+  assert.equal(count(messages, "Use tabs."), 0, "the agent must not read both versions")
+  assert.equal(count(messages, "Use spaces."), 1)
+  assert.equal(count(messages, "Ask first."), 1)
+})
+
 test("only project skills in the same session get rules", async () => {
   const h = await host(() => bundle("Read the evidence."))
   await h.prompt()
@@ -101,15 +117,18 @@ test("only project skills in the same session get rules", async () => {
 
 test("withdrawn approvals and failures are reported without blocking", async t => {
   const logged = t.mock.method(console, "error", () => {})
-  let refresh = () => ({ ...bundle("Ask first."), needs_review: ["mem_1", "mem_2"] })
+  let refresh = () => ({ ...bundle("Ask first."), needs_review: ["mem_1", "mem_2"], needs_review_total: 2 })
   const h = await host(path => refresh(path))
   await h.prompt("check")
   assert.equal((await h.request())[0].content.at(-1).text, "Approved rules:\n- Ask first.")
   await h.request()
   const warnings = logged.mock.calls.map(call => call.arguments[0])
   assert.equal(warnings.filter(message => /skills\/check\/SKILL\.md.*mem_1, mem_2/.test(message)).length, 1)
+  await h.prompt()
+  await h.request()
+  assert.equal(logged.mock.callCount(), 1, "the same warning is logged once")
   refresh = () => { throw new Error("offline") }
   await h.prompt("audit")
-  assert.equal((await h.request())[1].content.length, 1)
+  assert.equal((await h.request())[2].content.length, 1)
   assert.match(logged.mock.calls.at(-1).arguments[0], /offline/)
 })

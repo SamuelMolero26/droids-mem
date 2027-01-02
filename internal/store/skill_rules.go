@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -17,6 +18,9 @@ type SkillRef struct {
 // MaxSkillRuleBytes bounds everything one skill adds to a prompt, about 40
 // tokens. The skill pays for it on every use, for the rest of the session.
 const MaxSkillRuleBytes = 160
+
+// maxSkillReviewIDs keeps withdrawn approvals from filling a response.
+const maxSkillReviewIDs = 10
 
 // SkillRule is an approved instruction, without the story behind it.
 type SkillRule struct {
@@ -37,8 +41,10 @@ type SkillReview struct {
 
 type SkillBundle struct {
 	Rules []SkillRule `json:"rules"`
-	// NeedsReview lists rules whose decision is unfinished or no longer counts.
-	NeedsReview []string `json:"needs_review"`
+	// NeedsReview lists the first rules whose decision is unfinished, no longer
+	// counts, or contradicts another approved rule.
+	NeedsReview      []string `json:"needs_review"`
+	NeedsReviewTotal int      `json:"needs_review_total"`
 }
 
 // PromptText is what a host shows the agent: nothing when there are no rules.
@@ -144,6 +150,11 @@ func (s *Store) JudgeSkillRule(ctx context.Context, ref SkillRef, id, ticket, ve
 		if err != nil {
 			return err
 		}
+		if verdict == "applicable" && !slices.ContainsFunc(bundle.Rules, func(r SkillRule) bool { return r.ID == id }) {
+			return &ValidationError{Code: "rule_conflict", Field: "verdict", Retryable: true,
+				Message:    "this rule is marked as conflicting with another rule approved for this skill",
+				Suggestion: "judge one of the two not_applicable, or replace one of them; the ticket is still valid"}
+		}
 		if size := len(bundle.PromptText()); size > MaxSkillRuleBytes {
 			return &ValidationError{Field: "text", Limit: MaxSkillRuleBytes, Actual: size, Retryable: true,
 				Message: fmt.Sprintf("this skill's approved rules would take %d bytes, %d over the limit",
@@ -155,7 +166,8 @@ func (s *Store) JudgeSkillRule(ctx context.Context, ref SkillRef, id, ticket, ve
 }
 
 // SkillRules selects exact live approvals in a single snapshot. Assigned rules
-// without a current decision are reported, never delivered.
+// without a current decision, and both sides of a recorded conflict, are
+// reported, never delivered.
 // Unlike Get, automatic delivery is not evidence of an intentional expansion.
 func (s *Store) SkillRules(ctx context.Context, ref SkillRef) (*SkillBundle, error) {
 	if err := s.checkSkill(ref); err != nil {
@@ -171,7 +183,13 @@ func (s *Store) SkillRules(ctx context.Context, ref SkillRef) (*SkillBundle, err
 
 func skillRulesConn(ctx context.Context, conn *sql.Conn, project string, ref SkillRef) (*SkillBundle, error) {
 	rows, err := conn.QueryContext(ctx, `
-		SELECT r.rule_id,r.text,r.verdict='applicable' AND r.revision=? FROM skill_rules r
+		SELECT r.rule_id,r.text,r.verdict='applicable' AND r.revision=? AND NOT EXISTS (
+		    SELECT 1 FROM memory_pairs p JOIN skill_rules o
+		      ON o.rule_id = CASE p.new_id WHEN r.rule_id THEN p.old_id ELSE p.new_id END
+		    WHERE p.verdict='conflicts' AND (p.new_id=r.rule_id OR p.old_id=r.rule_id)
+		      AND o.task_type=r.task_type AND o.skill=r.skill
+		      AND o.revision=r.revision AND o.verdict='applicable')
+		FROM skill_rules r
 		JOIN memories m ON m.id=r.rule_id AND m.task_type=r.task_type AND m.kind='user_rule'
 		WHERE r.task_type=? AND r.skill=? AND r.verdict NOT IN ('not_applicable','unsure')
 		ORDER BY r.rule_id`, ref.Revision, project, ref.Path)
@@ -188,7 +206,10 @@ func skillRulesConn(ctx context.Context, conn *sql.Conn, project string, ref Ski
 		}
 		if live {
 			out.Rules = append(out.Rules, rule)
-		} else {
+			continue
+		}
+		out.NeedsReviewTotal++
+		if len(out.NeedsReview) < maxSkillReviewIDs {
 			out.NeedsReview = append(out.NeedsReview, rule.ID)
 		}
 	}

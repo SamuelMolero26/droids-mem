@@ -5,7 +5,7 @@ import { isAbsolute, relative, sep } from "node:path"
 import { promisify } from "node:util"
 
 // ponytail: process-local and bounded; after a restart, attach the skill again.
-const MAX_USES = 1000
+const MAX_MESSAGES = 1000
 
 async function lookup(directory, path) {
   const { stdout } = await promisify(execFile)("droids-mem", ["skill-rules", "refresh", path],
@@ -15,56 +15,66 @@ async function lookup(directory, path) {
 
 export async function register(ctx, refresh = lookup) {
   const directory = ctx.location.directory
-  // Rules per skill use, looked up once. Changing text the model has already
-  // seen, or the system prompt, makes the provider reprocess the whole chat.
-  const uses = new Map()
+  // Skills attached to a message: a model request does not say.
+  const attached = new Map()
+  // What each skill's rules are now, by session. Looked up once per user prompt
+  // and used for the whole chat, so a withdrawn rule also leaves old messages.
+  // Unchanged rules give unchanged text, which the provider does not reprocess.
+  const approvals = new Map()
   const key = (event, id) => JSON.stringify([event.sessionID, id])
-  const log = text => console.error(`droids-mem: ${text}`)
+  const logged = new Set()
 
   // Losing rules must never block a prompt, but it must be visible in the log.
+  function log(text) {
+    if (!logged.has(text)) console.error(`droids-mem: ${text}`)
+    logged.add(text)
+  }
+
   async function approved(id) {
     try {
       // Resolve the id against the host's registry; only a project file qualifies.
       const skill = (await ctx.skill.list()).data.find(s => s.id === id)
-      if (!skill || !isAbsolute(skill.path)) return
+      if (!skill || !isAbsolute(skill.path)) return []
       const path = relative(directory, skill.path)
-      if (isAbsolute(path) || path.split(sep)[0] === "..") return
-      const { rules, needs_review } = await refresh(directory, path.split(sep).join("/"))
-      if (needs_review?.length) log(`rules for ${path} need a new skill-rules review: ${needs_review.join(", ")}`)
-      return { id, rules: rules.map(rule => rule.text) }
+      if (isAbsolute(path) || path.split(sep)[0] === "..") return []
+      const { rules, needs_review, needs_review_total } = await refresh(directory, path.split(sep).join("/"))
+      if (needs_review_total) log(`${needs_review_total} rules for ${path} need a new skill-rules review: ${needs_review.join(", ")}`)
+      return rules.map(rule => rule.text)
     } catch (err) {
       log(`skill rules unavailable: ${err.stderr || err.message}`)
+      return []
     }
   }
 
-  function use(id, skillIDs) {
-    if (!uses.has(id)) uses.set(id, Promise.all(skillIDs.map(approved)))
-    if (uses.size > MAX_USES) uses.delete(uses.keys().next().value)
-    return uses.get(id)
-  }
-
   await ctx.session.hook("prompt", async event => {
-    const id = key(event, event.messageID)
-    uses.delete(id)
-    const skills = event.prompt.skills ?? []
-    if (skills.length) await use(id, skills.map(s => s.id))
+    approvals.delete(event.sessionID)
+    const skills = (event.prompt.skills ?? []).map(s => s.id)
+    if (skills.length) attached.set(key(event, event.messageID), skills)
+    if (attached.size > MAX_MESSAGES) attached.delete(attached.keys().next().value)
   })
 
   await ctx.session.hook("context", async event => {
+    if (!approvals.has(event.sessionID)) approvals.set(event.sessionID, new Map())
+    const current = approvals.get(event.sessionID)
     const shown = new Set()
     // A rule stays where it first appears in this request; later uses skip it.
-    const render = bundles => {
-      const lines = bundles.flatMap(bundle => {
-        const label = bundles.length > 1 ? `${JSON.stringify(bundle?.id)}: ` : ""
-        return bundle?.rules.filter(rule => !shown.has(rule) && shown.add(rule)).map(rule => `- ${label}${rule}`) ?? []
-      })
+    async function render(skills) {
+      const lines = []
+      for (const id of skills) {
+        if (!current.has(id)) current.set(id, approved(id))
+        for (const rule of await current.get(id)) {
+          if (shown.has(rule)) continue
+          shown.add(rule)
+          lines.push(`- ${skills.length > 1 ? `${JSON.stringify(id)}: ` : ""}${rule}`)
+        }
+      }
       return lines.length ? ["Approved rules:", ...lines].join("\n") : ""
     }
     const calls = new Map()
     try {
       for (const message of event.messages) {
-        if (message.role === "user" && uses.has(key(event, message.id))) {
-          const text = render(await uses.get(key(event, message.id)))
+        if (message.role === "user") {
+          const text = await render(attached.get(key(event, message.id)) ?? [])
           if (text) message.content = [...message.content, { type: "text", text }]
         } else if (message.role === "assistant") {
           for (const part of message.content) {
@@ -74,7 +84,7 @@ export async function register(ctx, refresh = lookup) {
           const content = []
           for (const part of message.content) {
             const loaded = part.name === "skill" && part.result?.type === "text" && calls.get(part.id)
-            const text = loaded ? render(await use(key(event, part.id), [loaded])) : ""
+            const text = loaded ? await render([loaded]) : ""
             content.push(text
               ? { ...part, result: { ...part.result, value: `${part.result.value}\n\n${text}` } }
               : part)

@@ -127,8 +127,8 @@ Without the allowed-tools line Claude Code refuses to load the skill.`,
 				return
 			}
 			fmt.Fprint(cmd.OutOrStdout(), bundle.PromptText())
-			if len(bundle.NeedsReview) > 0 {
-				fmt.Fprintf(cmd.ErrOrStderr(), "droids-mem: rules needing review: %d; run skill-rules refresh for details\n", len(bundle.NeedsReview))
+			if bundle.NeedsReviewTotal > 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "droids-mem: rules needing review: %d; run skill-rules refresh for details\n", bundle.NeedsReviewTotal)
 			}
 		},
 	}
