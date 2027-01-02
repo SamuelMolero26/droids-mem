@@ -30,6 +30,12 @@ func writeMemories(b *strings.Builder, name string, rows []ContextMemory, now ti
 		{"learned", func(m *ContextMemory) string { return m.Learned }},
 		{"snippet", func(m *ContextMemory) string { return m.Snippet }},
 		{"age_days", func(m *ContextMemory) string { return ageDays(m.AuthoredAt, now) }},
+		{"pinned", func(m *ContextMemory) string {
+			if m.Pinned {
+				return "yes"
+			}
+			return ""
+		}},
 		{"conflicts_with", func(m *ContextMemory) string { return ShortIDs(m.ConflictsWith, " ") }},
 	}, func(c column) bool {
 		return !slices.ContainsFunc(rows, func(m ContextMemory) bool { return c.value(&m) != "" })

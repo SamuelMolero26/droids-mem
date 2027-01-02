@@ -158,3 +158,51 @@ func TestPin_Limits(t *testing.T) {
 		t.Errorf("pins: %d %v", len(pins), err)
 	}
 }
+
+// Agents pin through a project-bound store.
+func TestPin_ProjectBound(t *testing.T) {
+	base := newTestStore(t)
+	mine := mustSave(t, base, userRule("Mine", "Do it.")).ID
+	foreign := userRule("Foreign", "Do that.")
+	foreign.TaskType = "other"
+	theirs := mustSave(t, base, foreign).ID
+	setPin(t, base, theirs, true)
+	agent := base.ForProject("go_style")
+	for _, pinned := range []bool{true, false} {
+		if _, err := agent.Pin(t.Context(), theirs, pinned); err == nil {
+			t.Errorf("an agent changed another project's pin to %t", pinned)
+		}
+	}
+	if _, err := base.ForProject("").Pin(t.Context(), mine, true); err == nil {
+		t.Error("an unbound agent pinned a memory")
+	}
+	if p, err := agent.Pin(t.Context(), store.ShortID(mine), true); err != nil || p == nil || p.ID != mine {
+		t.Errorf("short id: %+v %v", p, err)
+	}
+	if pins, err := agent.Pins(t.Context()); err != nil || len(pins) != 1 || pins[0].ID != mine {
+		t.Errorf("an agent sees other projects' pins: %+v %v", pins, err)
+	}
+}
+
+// Replacing deletes the old memory for good, so an agent needs the user's word
+// before it does that to a pinned one.
+func TestPin_AgentReplacementNeedsConfirmation(t *testing.T) {
+	s := newTestStore(t).ForProject("go_style")
+	old := mustSave(t, s, userRule("Indentation", "Use tabs not spaces")).ID
+	setPin(t, s, old, true)
+	next := userRule("Indentation", "Use spaces not tabs")
+	next.Supersedes = old
+	_, err := s.Save(t.Context(), next)
+	if ve, ok := errors.AsType[*store.ValidationError](err); !ok || ve.Code != "pinned_target" {
+		t.Fatalf("replaced a pinned rule without asking: %v", err)
+	}
+	// The way the refusal describes: save it, ask, then confirm.
+	next.Supersedes = ""
+	id := mustSave(t, s, next).ID
+	if _, err := s.Judge(t.Context(), store.JudgeRequest{ID: id, OtherID: old, Verdict: "supersedes", Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if pins, err := s.Pins(t.Context()); err != nil || len(pins) != 1 || pins[0].ID != id {
+		t.Errorf("the confirmed replacement is not the pinned rule: %+v %v", pins, err)
+	}
+}

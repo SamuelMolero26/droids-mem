@@ -8,8 +8,8 @@ import (
 	"github.com/samuelmolero26/droids-mem/internal/store"
 )
 
-// newPinCmd and newUnpinCmd are CLI-only: the operator decides what matters
-// most, not the agent that wrote the lesson.
+// newPinCmd and newUnpinCmd are the operator side of the mem_pin tool. They work
+// across projects.
 func newPinCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "pin [ID]",

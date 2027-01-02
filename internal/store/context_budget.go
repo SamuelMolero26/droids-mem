@@ -284,7 +284,7 @@ func fetchContextMetadataConn(
 	tier string,
 ) ([]ContextMemory, error) {
 	const columns = `m.id, m.kind, m.title, m.created_at, m.authored_at,
-		m.expand_count, COALESCE(m.last_expanded_at, 0), ` + conflictsColumn
+		m.expand_count, COALESCE(m.last_expanded_at, 0), m.pinned, ` + conflictsColumn
 	var (
 		rows *sql.Rows
 		err  error
@@ -324,6 +324,7 @@ func fetchContextMetadataConn(
 			&memory.AuthoredAt,
 			&memory.ExpandCount,
 			&memory.LastExpandedAt,
+			&memory.Pinned,
 			&conflicts,
 		); err != nil {
 			return nil, fmt.Errorf("scan context metadata (%s): %w", kind, err)

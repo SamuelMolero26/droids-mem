@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // maxPins bounds pins per project and kind. It matches the rule slots of
@@ -21,8 +22,8 @@ type Pin struct {
 }
 
 // Pin sets or clears the pin on one memory, or returns nil when it does not
-// exist. For operators only: an agent must not raise the priority of its own
-// lessons.
+// exist. Agents and operators both use it. The limit per project and kind is what
+// keeps a pin meaningful, and a full set is refused, never rotated.
 func (s *Store) Pin(ctx context.Context, id string, pinned bool) (*Pin, error) {
 	id, err := s.resolveID(ctx, "id", id)
 	if err != nil {
@@ -44,6 +45,9 @@ func (s *Store) Pin(ctx context.Context, id string, pinned bool) (*Pin, error) {
 		if err != nil {
 			return fmt.Errorf("read memory: %w", err)
 		}
+		if err := s.checkProject(p.TaskType); err != nil {
+			return err
+		}
 		if pinned {
 			if err := checkPinConn(ctx, conn, p); err != nil {
 				return err
@@ -64,20 +68,31 @@ func checkPinConn(ctx context.Context, conn *sql.Conn, p *Pin) error {
 	if p.Kind != "user_rule" && p.Kind != "session_summary" {
 		return &ValidationError{Code: "pin_kind", Field: "id",
 			Message:    "only a user_rule or a session_summary can be pinned",
-			Suggestion: "lessons need no pin: they are never deleted automatically"}
+			Suggestion: "lessons are never deleted automatically; if it must always be shown, save it as a user_rule"}
 	}
-	var count int
-	var ids sql.NullString
-	if err := conn.QueryRowContext(ctx, `
-		SELECT COUNT(*), group_concat(id, ', ') FROM memories
-		WHERE task_type = ? AND kind = ? AND pinned = 1 AND id <> ?`,
-		p.TaskType, p.Kind, p.ID).Scan(&count, &ids); err != nil {
-		return fmt.Errorf("count pins: %w", err)
+	rows, err := conn.QueryContext(ctx, `
+		SELECT id, title FROM memories
+		WHERE task_type = ? AND kind = ? AND pinned = 1 AND id <> ?
+		ORDER BY created_at, id`, p.TaskType, p.Kind, p.ID)
+	if err != nil {
+		return fmt.Errorf("read pins: %w", err)
 	}
-	if count >= maxPins {
-		return &ValidationError{Code: "pin_limit", Field: "id", Limit: maxPins, Actual: count,
-			Message:    fmt.Sprintf("project %s already has %d pinned %s memories", p.TaskType, count, p.Kind),
-			Suggestion: "unpin one of: " + ids.String}
+	defer rows.Close()
+	var others []string
+	for rows.Next() {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return fmt.Errorf("scan pin: %w", err)
+		}
+		others = append(others, fmt.Sprintf("%s (%s)", ShortID(id), snippet(title, browseSnippetChars)))
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read pins: %w", err)
+	}
+	if len(others) >= maxPins {
+		return &ValidationError{Code: "pin_limit", Field: "id", Limit: maxPins, Actual: len(others),
+			Message:    fmt.Sprintf("%s already has %d pinned %s memories", p.TaskType, len(others), p.Kind),
+			Suggestion: "ask the user which one to unpin: " + strings.Join(others, "; ")}
 	}
 	return nil
 }
@@ -94,11 +109,12 @@ func keepPinConn(ctx context.Context, conn *sql.Conn, newID, oldID string) error
 	return nil
 }
 
-// Pins lists every pinned memory, by project.
+// Pins lists the pinned memories, by project.
 func (s *Store) Pins(ctx context.Context) ([]Pin, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, task_type, kind, title FROM memories WHERE pinned = 1
-		ORDER BY task_type, kind, created_at DESC, id DESC`)
+		SELECT id, task_type, kind, title FROM memories
+		WHERE pinned = 1 AND (? IS NULL OR task_type = ?)
+		ORDER BY task_type, kind, created_at DESC, id DESC`, s.project, s.project)
 	if err != nil {
 		return nil, fmt.Errorf("list pins: %w", err)
 	}

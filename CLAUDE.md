@@ -46,9 +46,9 @@ Layers; don't bypass them:
 - `cmd/droids-mem/` — one `cmd_*.go` per Cobra command. Commands own CLI, host
   install/hooks and daemon lifecycle; output goes through `output.go`. No memory logic here.
 - `internal/mcpserver/` — HTTP (`server.go`, bearer token, `/identity` HMAC
-  proof) and stdio (`stdio.go`) transports serving the same 9 tools:
-  `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge`
-  (`tools.go`) and `graph_symbol`, `graph_package`, `graph_build_wait`
+  proof) and stdio (`stdio.go`) transports serving the same 10 tools:
+  `mem_save`, `mem_search`, `mem_context`, `mem_get`, `mem_corpus`, `mem_judge`,
+  `mem_pin` (`tools.go`) and `graph_symbol`, `graph_package`, `graph_build_wait`
   (`graph_tools.go`). Agent responses are compact TOON text rendered by
   `store/render.go` and `graph/render.go` via `internal/toon`, not raw JSON.
 - `internal/store/` — all memory business logic, shared by CLI, MCP and TUI.

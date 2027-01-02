@@ -107,7 +107,8 @@ CLI and TUI operator commands retain their existing project selection.
 ### Pin what must not be lost
 
 `mem_context` shows the 5 newest user rules in full, so an older one can slip to
-a title. Pin it to keep it in those 5:
+a title. Pin it to keep it in those 5. Agents do this with `mem_pin` when you say
+a rule must always apply, and you can do it yourself:
 
 ```sh
 droids-mem pin mem_...     # a user rule, or a session recap to keep for good
@@ -178,6 +179,7 @@ as plain text. Read the rules there with `droids-mem skill-rules refresh`.
 | `mem_get` | Fetch one complete memory by ID |
 | `mem_corpus` | List the project's recent sessions, each opened with `mem_get` |
 | `mem_judge` | Record whether two related lessons agree, conflict, or one replaces the other |
+| `mem_pin` | Keep a user rule in every context, or a session recap for good; `pinned=false` undoes it |
 | `graph_symbol` | Return one symbol's source, callers, callees, and blast size |
 | `graph_package` | List exported signatures for a package or directory; use `.` for a bounded repository overview |
 | `graph_build_wait` | Wait for a repository graph to become fresh |

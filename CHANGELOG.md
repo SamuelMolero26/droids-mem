@@ -75,13 +75,15 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   branch switches, are shared by worktrees with the same text, and stay separate
   for packages that each have a skill at the same path. Nothing is assigned or
   installed automatically (schema v15).
-- **Rules and session recaps can be pinned.** `droids-mem pin ID` puts a user
-  rule in the first of the 5 full rules of every `mem_context`, however old it is,
-  and keeps a session recap from ever being deleted automatically. Each project
-  can pin 5 of each. A pin survives edits and moves to the memory that replaces
-  it; `prune` skips pinned memories unless one is named with `--id`.
-  `droids-mem pin` lists them and `unpin ID` removes one. Agents have no tool for
-  it (schema v16).
+- **Rules and session recaps can be pinned.** Agents use the new `mem_pin` tool,
+  operators `droids-mem pin ID`. A pinned user rule takes the first of the 5 full
+  rules of every `mem_context`, however old it is, and a pinned session recap is
+  never deleted automatically. Each project can pin 5 of each. A pin survives
+  edits and moves to the memory that replaces it; `prune` skips pinned memories
+  unless one is named with `--id`. `droids-mem pin` lists them and `unpin ID`
+  removes one. An agent can only pin in its own project, sees pinned rules marked
+  in `mem_context`, and cannot replace a pinned one without confirming through
+  `mem_judge` (schema v16).
 - **`doctor` shows what memory costs.** `context_tokens_est` estimates the tokens
   one default `mem_context` call adds, per tier, for the five costliest projects,
   and warns above 10,000.

@@ -34,7 +34,7 @@ func TestE2E_Pin(t *testing.T) {
 			t.Errorf("pin: %s", out)
 		}
 	}
-	if out := run(5, "pin", ids[5]); !strings.Contains(out, "pin_limit") || !strings.Contains(out, ids[0]) {
+	if out := run(5, "pin", ids[5]); !strings.Contains(out, "pin_limit") || !strings.Contains(out, "Rule 0") {
 		t.Errorf("a sixth pin must name the pins to choose from: %s", out)
 	}
 	run(3, "pin", "mem_missing")
